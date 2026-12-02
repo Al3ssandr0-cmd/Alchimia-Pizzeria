@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pizzeria Alchimia - Gestione Menu (Admin)</title>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <style>
+    :root {
+      --bg: #1f130f; --surface: #2f1e17; --surface-2: #3a261d;
+      --orange: #ec8a3c; --orange-2: #f7a659; --cream: #f4ebdf;
+      --muted: #bfa797; --basil: #4caf50; --danger: #ef4444;
+      --line: rgba(236, 138, 60, .2);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Poppins', sans-serif; }
+    body { background: var(--bg); color: var(--cream); padding: 20px; max-width: 900px; margin: 0 auto; }
+
+    header {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;
+      padding-bottom: 20px; border-bottom: 2px solid var(--line); margin-bottom: 25px;
+    }
+    h1 { color: var(--orange); font-size: 1.6rem; }
+    .btn-add-top {
+      background: linear-gradient(180deg, var(--orange-2), var(--orange)); color: #2a1408;
+      border: none; padding: 12px 20px; border-radius: 12px; font-weight: 700; font-size: 1rem;
+      cursor: pointer; box-shadow: 0 4px 15px rgba(236, 138, 60, 0.3); display: flex; align-items: center; gap: 8px;
+    }
+    .btn-add-top:active { transform: scale(0.97); }
+
+    .cat-title {
+      font-size: 1.3rem; color: var(--orange-2); margin: 25px 0 12px;
+      padding-bottom: 6px; border-bottom: 1px solid var(--line);
+    }
+
+    .pizza-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 15px;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+      padding: 14px 16px; margin-bottom: 10px; transition: opacity 0.2s;
+    }
+    .pizza-row.off { opacity: 0.45; border-style: dashed; }
+
+    .pz-info { flex: 1; min-width: 0; }
+    .pz-header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+    .pz-num { background: rgba(236, 138, 60, 0.15); color: var(--orange); font-weight: 700; font-size: 0.8rem; padding: 2px 8px; border-radius: 6px; }
+    .pz-name { font-weight: 600; font-size: 1.05rem; }
+    .pz-desc { font-size: 0.85rem; color: var(--muted); }
+
+    .pz-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+    .price-box {
+      display: flex; align-items: center; gap: 6px; background: var(--bg);
+      padding: 6px 12px; border-radius: 10px; border: 1px solid var(--line); font-weight: 700;
+    }
+    .btn-icon {
+      background: none; border: none; color: var(--cream); cursor: pointer;
+      font-size: 1.1rem; padding: 4px; border-radius: 6px; transition: background 0.2s;
+    }
+    .btn-icon:hover { background: rgba(255,255,255,0.1); }
+    .btn-delete { color: var(--danger); background: rgba(239, 68, 68, 0.1); padding: 8px 10px; border-radius: 10px; }
+
+    .toggle-btn {
+      padding: 8px 14px; border-radius: 10px; font-weight: 700; font-size: 0.85rem;
+      border: none; cursor: pointer; min-width: 72px; text-align: center; transition: all 0.2s;
+    }
+    .toggle-btn.on { background: var(--basil); color: #fff; }
+    .toggle-btn.off { background: #475569; color: #cbd5e1; }
+
+    .modal-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: none;
+      align-items: center; justify-content: center; padding: 16px; z-index: 100;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal-card {
+      background: var(--surface-2); border: 1px solid var(--orange); border-radius: 20px;
+      padding: 24px; width: 100%; max-width: 450px;
+    }
+    .modal-card h2 { color: var(--orange); margin-bottom: 16px; font-size: 1.3rem; }
+    .form-group { margin-bottom: 14px; }
+    .form-group label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 5px; }
+    .form-group input, .form-group select, .form-group textarea {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+      background: var(--bg); color: var(--cream); font-size: 1rem;
+    }
+    .modal-btns { display: flex; gap: 10px; margin-top: 20px; }
+    .modal-btns button { flex: 1; padding: 12px; border-radius: 10px; font-weight: 700; cursor: pointer; border: none; }
+    .btn-cancel { background: #475569; color: #fff; }
+    .btn-save { background: var(--orange); color: #2a1408; }
+
+    @media (max-width: 650px) {
+      .pizza-row { flex-direction: column; align-items: flex-start; }
+      .pz-actions { width: 100%; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div>
+      <h1>⚙️ Gestione Menu - Alchimia</h1>
+      <span id="connStatus" style="font-size: 0.85rem; color: var(--basil);">🟢 Sincronizzato in tempo reale</span>
+    </div>
+    <button class="btn-add-top" onclick="apriModaleAggiungi()">➕ Aggiungi Prodotto</button>
+  </header>
+
+  <main id="adminMenuContainer">
+    <p style="text-align:center; color:var(--muted); margin-top:40px;">Caricamento menu dal server...</p>
+  </main>
+
+  <div class="modal-overlay" id="modalAggiungi">
+    <div class="modal-card">
+      <h2>➕ Nuovo Prodotto</h2>
+      <div class="form-group">
+        <label>Categoria</label>
+        <select id="newCat">
+          <option value="classiche">Le Classiche</option>
+          <option value="speciali">Le Speciali</option>
+          <option value="bianche">Le Bianche & Sfiziose</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Nome Pizza / Prodotto *</label>
+        <input type="text" id="newName" placeholder="Es. Tartufata">
+      </div>
+      <div class="form-group">
+        <label>Ingredienti / Descrizione</label>
+        <textarea id="newDesc" rows="2" placeholder="Es. Mozzarella, crema di tartufo, funghi porcini"></textarea>
+      </div>
+      <div class="form-group">
+        <label>Prezzo (€) *</label>
+        <input type="number" id="newPrice" step="0.50" placeholder="Es. 8.50">
+      </div>
+      <div class="form-group">
+        <label>Etichetta speciale (Opzionale)</label>
+        <select id="newTag">
+          <option value="">Nessuna</option>
+          <option value="firma">★ Firma della casa</option>
+          <option value="hot">🌶 Piccante</option>
+          <option value="free">Senza lattosio</option>
+        </select>
+      </div>
+      <div class="modal-btns">
+        <button class="btn-cancel" onclick="chiudiModali()">Annulla</button>
+        <button class="btn-save" onclick="salvaNuovoProdotto()">Salva nel Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="modalModificaInfo">
+    <div class="modal-card">
+      <h2>✏️ Modifica Prodotto</h2>
+      <input type="hidden" id="editCatId">
+      <input type="hidden" id="editNum">
+      <div class="form-group">
+        <label>Nome Prodotto</label>
+        <input type="text" id="editName">
+      </div>
+      <div class="form-group">
+        <label>Ingredienti</label>
+        <textarea id="editDesc" rows="3"></textarea>
+      </div>
+      <div class="modal-btns">
+        <button class="btn-cancel" onclick="chiudiModali()">Annulla</button>
+        <button class="btn-save" onclick="salvaModificaInfo()">Aggiorna</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const socket = io({ transports: ['websocket', 'polling'] });
+    let menuData = [];
+
+    socket.on('connect', () => {
+      document.getElementById('connStatus').innerText = '🟢 Sincronizzato in tempo reale';
+    });
+    socket.on('disconnect', () => {
+      document.getElementById('connStatus').innerText = '🔴 Disconnesso';
+    });
+    socket.on('menu_aggiornato', (nuovoMenu) => {
+      menuData = nuovoMenu;
+      renderAdminMenu();
+    });
+
+    function renderAdminMenu() {
+      const container = document.getElementById('adminMenuContainer');
+      container.innerHTML = '';
+
+      menuData.forEach(cat => {
+        let html = `<h2 class="cat-title">${cat.titolo}</h2>`;
+        cat.pizze.forEach(p => {
+          const isAttiva = p.attiva !== false;
+          const nomeEsc = p.nome.replace(/'/g, "\\'");
+          const descEsc = (p.desc || '').replace(/'/g, "\\'");
+
+          html += `
+            <div class="pizza-row ${isAttiva ? '' : 'off'}">
+              <div class="pz-info">
+                <div class="pz-header">
+                  <span class="pz-num">${p.num}</span>
+                  <span class="pz-name">${p.nome}</span>
+                  <button class="btn-icon" title="Modifica nome e ingredienti" onclick="apriModificaInfo('${cat.id}', '${p.num}', '${nomeEsc}', '${descEsc}')">✏️</button>
+                </div>
+                <div class="pz-desc">${p.desc || 'Nessun ingrediente indicato'}</div>
+              </div>
+
+              <div class="pz-actions">
+                <div class="price-box">
+                  <span>€ ${Number(p.prezzo).toFixed(2).replace('.', ',')}</span>
+                  <button class="btn-icon" title="Modifica prezzo" onclick="modificaPrezzo('${cat.id}', '${p.num}', ${p.prezzo})">✏️</button>
+                </div>
+
+                <button class="toggle-btn ${isAttiva ? 'on' : 'off'}" onclick="togglePizza('${cat.id}', '${p.num}')">
+                  ${isAttiva ? 'ON' : 'OFF'}
+                </button>
+
+                <button class="btn-icon btn-delete" title="Elimina definitivamente" onclick="eliminaPizza('${cat.id}', '${p.num}', '${nomeEsc}')">🗑️</button>
+              </div>
+            </div>
+          `;
+        });
+        container.insertAdjacentHTML('beforeend', html);
+      });
+    }
+
+    function apriModaleAggiungi() {
+      document.getElementById('newName').value = '';
+      document.getElementById('newDesc').value = '';
+      document.getElementById('newPrice').value = '';
+      document.getElementById('newTag').value = '';
+      document.getElementById('modalAggiungi').classList.add('open');
+    }
+
+    function chiudiModali() {
+      document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open'));
+    }
+
+    function salvaNuovoProdotto() {
+      const catId = document.getElementById('newCat').value;
+      const nome = document.getElementById('newName').value.trim();
+      const desc = document.getElementById('newDesc').value.trim();
+      const prezzo = parseFloat(document.getElementById('newPrice').value);
+      const tag = document.getElementById('newTag').value;
+
+      if (!nome || isNaN(prezzo) || prezzo <= 0) {
+        alert('Inserisci almeno nome e un prezzo valido!');
+        return;
+      }
+
+      socket.emit('admin_aggiungi_pizza', { catId, nome, desc, prezzo, tag });
+      chiudiModali();
+    }
+
+    function togglePizza(catId, num) {
+      socket.emit('admin_toggle_pizza', { catId, num });
+    }
+
+    function modificaPrezzo(catId, num, prezzoAttuale) {
+      const nuovo = prompt('Nuovo prezzo in € (es. 7.50):', prezzoAttuale);
+      if (nuovo === null) return;
+      const val = parseFloat(nuovo.replace(',', '.'));
+      if (isNaN(val) || val < 0) {
+        alert('Prezzo non valido!');
+        return;
+      }
+      socket.emit('admin_modifica_prezzo', { catId, num, nuovoPrezzo: val });
+    }
+
+    function apriModificaInfo(catId, num, nome, desc) {
+      document.getElementById('editCatId').value = catId;
+      document.getElementById('editNum').value = num;
+      document.getElementById('editName').value = nome;
+      document.getElementById('editDesc').value = desc;
+      document.getElementById('modalModificaInfo').classList.add('open');
+    }
+
+    function salvaModificaInfo() {
+      const catId = document.getElementById('editCatId').value;
+      const num = document.getElementById('editNum').value;
+      const nuovoNome = document.getElementById('editName').value.trim();
+      const nuovaDesc = document.getElementById('editDesc').value.trim();
+
+      if (!nuovoNome) {
+        alert('Il nome non può essere vuoto!');
+        return;
+      }
+      socket.emit('admin_modifica_nome', { catId, num, nuovoNome, nuovaDesc });
+      chiudiModali();
+    }
+
+    function eliminaPizza(catId, num, nome) {
+      if (confirm(`Vuoi davvero eliminare DEFINITIVAMENTE "${nome}" dal menu?`)) {
+        socket.emit('admin_elimina_pizza', { catId, num });
+      }
+    }
+  </script>
+</body>
+</html>
