@@ -426,8 +426,26 @@
     const euro = n => n.toFixed(2).replace('.', ',');
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-    (function buildMenu() {
+    function aggiornaObserverCategorie() {
+      const links = document.querySelectorAll('#catNav a');
+      if (!('IntersectionObserver' in window)) return;
+      if (window._catObserver) window._catObserver.disconnect();
+      window._catObserver = new IntersectionObserver(es => {
+        es.forEach(e => {
+          if (!e.isIntersecting) return;
+          links.forEach(l => l.classList.toggle('active', l.dataset.sec === e.target.id));
+          const a = document.querySelector(`#catNav a[data-sec="${e.target.id}"]`);
+          if (a) a.parentNode.scrollTo({ left: a.offsetLeft - 16, behavior: 'smooth' });
+        });
+      }, { rootMargin: '-40% 0px -55% 0px' });
+      document.querySelectorAll('.menu-section').forEach(s => window._catObserver.observe(s));
+    }
+
+    function buildMenu() {
       const main = document.getElementById('menu'), nav = document.getElementById('catNav');
+      nav.innerHTML = '';
+      main.innerHTML = '';
+
       MENU.forEach(sec => {
         nav.insertAdjacentHTML('beforeend', `<a href="#${sec.id}" data-sec="${sec.id}">${esc(sec.titolo)}</a>`);
         let html = `<section class="menu-section" id="${sec.id}"><div class="section-head"><h2>${esc(sec.titolo)}</h2><span class="count">${sec.pizze.length}</span></div>`;
@@ -449,6 +467,14 @@
         });
         main.insertAdjacentHTML('beforeend', html + '</section>');
       });
+
+      aggiornaObserverCategorie();
+    }
+
+    (function initMenuEvents() {
+      const main = document.getElementById('menu');
+      buildMenu();
+
       main.addEventListener('click', e => {
         const b = e.target.closest('.add');
         if (!b) return;
@@ -481,6 +507,18 @@
         socket = io(SOCKET_URL, { transports: ['websocket', 'polling'] });
         socket.on('connect', () => console.log('✅ Connesso a Socket.io, ID:', socket.id));
         socket.on('connect_error', (err) => console.error('❌ Errore Socket.io:', err));
+        socket.on('menu_aggiornato', (serverMenu) => {
+          MENU.length = 0;
+          serverMenu.forEach(cat => {
+            const pizzeAttive = (cat.pizze || [])
+              .filter(p => p.attiva !== false)
+              .map(p => [p.num, p.nome, p.desc, Number(p.prezzo), p.tag || undefined]);
+            MENU.push({ id: cat.id, titolo: cat.titolo, pizze: pizzeAttive });
+          });
+          buildMenu();
+          if (typeof window.initPizzaVisuals === 'function') window.initPizzaVisuals();
+          aggiornaVistaCarrello();
+        });
       }
     } catch (e) { socket = null; }
 
@@ -622,20 +660,6 @@
     });
 
     aggiornaVistaCarrello();
-
-    (function () {
-      const links = document.querySelectorAll('#catNav a');
-      if (!('IntersectionObserver' in window)) return;
-      const io2 = new IntersectionObserver(es => {
-        es.forEach(e => {
-          if (!e.isIntersecting) return;
-          links.forEach(l => l.classList.toggle('active', l.dataset.sec === e.target.id));
-          const a = document.querySelector(`#catNav a[data-sec="${e.target.id}"]`);
-          if (a) a.parentNode.scrollTo({ left: a.offsetLeft - 16, behavior: 'smooth' });
-        });
-      }, { rootMargin: '-40% 0px -55% 0px' });
-      document.querySelectorAll('.menu-section').forEach(s => io2.observe(s));
-    })();
   </script>
 
   <script>
@@ -725,7 +749,7 @@
     }
     function pizzaSvg(num, desc) {
       if (num === '10') return calzoneSvg(num);
-      var d = desc.toLowerCase(), id = num, R = rng(parseInt(num, 10) * 7919 + 13);
+      var d = desc.toLowerCase(), id = num, R = rng((parseInt(num, 10) || 99) * 7919 + 13);
       var noSauce = /senza pomodoro/.test(d) || !/pomodoro/.test(d);
       var cheese = /mozzarella|scamorza|fontina|emmental|gorgonzola|burrata|formaggi/.test(d);
       var s = '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs>' +
@@ -765,11 +789,16 @@
       })(0);
     }
 
-    document.querySelectorAll('.card').forEach(function (card) {
-      var box = card.querySelector('.pz-photo');
-      box.innerHTML = pizzaSvg(card.dataset.num, card.querySelector('.card-info p').textContent);
-      loadReal(box, card.dataset.num);
-    });
+    function initPizzaVisuals() {
+      document.querySelectorAll('.card').forEach(function (card) {
+        var box = card.querySelector('.pz-photo');
+        if (!box) return;
+        box.innerHTML = pizzaSvg(card.dataset.num, card.querySelector('.card-info p').textContent);
+        loadReal(box, card.dataset.num);
+      });
+    }
+    window.initPizzaVisuals = initPizzaVisuals;
+    initPizzaVisuals();
 
     var lb = document.createElement('div');
     lb.id = 'pz-lightbox';
