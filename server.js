@@ -94,6 +94,16 @@ function salvaMenu(menu) {
   }
 }
 
+function creaIdCategoria(titolo) {
+  const base = String(titolo || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return base || ('cat-' + Date.now());
+}
+
 let menuCorrente = leggiMenu();
 
 function aggiornaEBroadcastMenu() {
@@ -132,6 +142,27 @@ io.on('connection', (socket) => {
   });
 
   // --- GESTIONE MENU DA ADMIN ---
+  socket.on('admin_aggiungi_categoria', (payload) => {
+    const titolo = payload && typeof payload === 'object' ? payload.titolo : payload;
+    const titoloPulito = String(titolo || '').trim();
+    if (!titoloPulito) return;
+
+    let id = (payload && typeof payload === 'object' && payload.id)
+      ? creaIdCategoria(payload.id)
+      : creaIdCategoria(titoloPulito);
+
+    if (menuCorrente.some(c => c.id === id)) {
+      id = `${id}-${Date.now().toString().slice(-3)}`;
+    }
+
+    menuCorrente.push({
+      id,
+      titolo: titoloPulito,
+      pizze: []
+    });
+    aggiornaEBroadcastMenu();
+  });
+
   socket.on('admin_aggiungi_pizza', ({ catId, nome, desc, prezzo, tag }) => {
     const cat = menuCorrente.find(c => c.id === catId);
     if (!cat) return;
