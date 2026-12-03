@@ -130,14 +130,6 @@
       <label style="font-size: 0.9rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Seleziona Tavolo per il Conto:</label>
       <select class="select-tavolo" id="cassaSelectTavolo" onchange="calcolaContoTavolo()">
         <option value="">-- Scegli Tavolo --</option>
-        <option value="Tavolo 1">Tavolo 1</option>
-        <option value="Tavolo 2">Tavolo 2</option>
-        <option value="Tavolo 3">Tavolo 3</option>
-        <option value="Tavolo 4">Tavolo 4</option>
-        <option value="Tavolo 5">Tavolo 5</option>
-        <option value="Tavolo 6">Tavolo 6</option>
-        <option value="Tavolo 7">Tavolo 7</option>
-        <option value="Tavolo 8">Tavolo 8</option>
       </select>
 
       <div class="conto-summary" id="contoSummary">
@@ -151,7 +143,25 @@
 
   <script>
     const PASSWORD_CUCINA = 'alchimia3';
+    const STORAGE_KEY_ORDINI = 'alchimia_cucina_ordini_v1';
     let audioCtx = null;
+
+    function salvaBackupLocale(ordini) {
+      try {
+        localStorage.setItem(STORAGE_KEY_ORDINI, JSON.stringify(Array.isArray(ordini) ? ordini : []));
+      } catch (e) {}
+    }
+
+    function leggiBackupLocale() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_ORDINI);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : null;
+      } catch (e) {
+        return null;
+      }
+    }
 
     function getAudioContext() {
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -217,6 +227,7 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      aggiornaOpzioniTavoliCassa();
       const input = document.getElementById('authPasswordInput');
       if (input) input.focus();
     });
@@ -227,7 +238,15 @@
       : 'https://alchimia-pizzeria.onrender.com';
 
     const socket = io(SOCKET_URL, { transports: ['websocket', 'polling'] });
-    let tuttiGliOrdini = [];
+    let tuttiGliOrdini = leggiBackupLocale() || [];
+
+    function sincronizzaBackupVersoServer(ordini) {
+      fetch(`${SOCKET_URL}/api/sync-backup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ordini })
+      }).catch(() => {});
+    }
 
     socket.on('connect', () => {
       document.getElementById('statusBadge').innerText = '🟢 Connesso al Server';
@@ -240,16 +259,64 @@
 
     // Ricezione della lista completa degli ordini dal server (evento emesso dal server.js all'avvio)
     socket.on('lista_ordini', (ordini) => {
-      tuttiGliOrdini = ordini;
+      const serverList = Array.isArray(ordini) ? ordini : [];
+      const localBackup = leggiBackupLocale();
+
+      // Se il server ha appena riavviato ed è vuoto ma abbiamo un backup locale non vuoto, ripristina
+      if (serverList.length === 0 && localBackup && localBackup.length > 0) {
+        tuttiGliOrdini = localBackup;
+        sincronizzaBackupVersoServer(tuttiGliOrdini);
+      } else {
+        tuttiGliOrdini = serverList;
+        salvaBackupLocale(tuttiGliOrdini);
+      }
       renderizzaSchermata();
     });
 
     // Ricezione di un singolo nuovo ordine in tempo reale
     socket.on('nuovo_ordine', (ordine) => {
-      tuttiGliOrdini.push(ordine);
-      riproduciSuonoNuovoOrdine();
-      renderizzaSchermata();
+      if (!tuttiGliOrdini.some(o => o.id === ordine.id)) {
+        tuttiGliOrdini.push(ordine);
+        salvaBackupLocale(tuttiGliOrdini);
+        riproduciSuonoNuovoOrdine();
+        renderizzaSchermata();
+      }
     });
+
+    function aggiornaOpzioniTavoliCassa() {
+      const select = document.getElementById('cassaSelectTavolo');
+      if (!select) return;
+      const valorePrecedente = select.value;
+
+      const tavoliSet = new Set();
+      for (let i = 1; i <= 8; i++) {
+        tavoliSet.add(`Tavolo ${i}`);
+      }
+      tuttiGliOrdini.forEach(ord => {
+        if (ord.table && ord.table.toLowerCase().includes('tavolo')) {
+          tavoliSet.add(ord.table);
+        }
+      });
+
+      const tavoliOrdinati = Array.from(tavoliSet).sort((a, b) => {
+        const na = parseInt(a.replace(/\D/g, ''), 10);
+        const nb = parseInt(b.replace(/\D/g, ''), 10);
+        if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+        return a.localeCompare(b, 'it');
+      });
+
+      select.innerHTML = '<option value="">-- Scegli Tavolo --</option>';
+      tavoliOrdinati.forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t;
+        opt.textContent = t;
+        select.appendChild(opt);
+      });
+
+      if (valorePrecedente && tavoliSet.has(valorePrecedente)) {
+        select.value = valorePrecedente;
+      }
+    }
 
     function renderizzaSchermata() {
       const containerTavoli = document.getElementById('listaOrdiniTavoli');
@@ -288,6 +355,7 @@
         }
       });
 
+      aggiornaOpzioniTavoliCassa();
       calcolaContoTavolo();
     }
 
@@ -337,6 +405,8 @@
 
       if (confirm(`Confermi di aver incassato il conto per ${tavoloSelezionato}? Gli ordini di questo tavolo verranno liberati.`)) {
         tuttiGliOrdini = tuttiGliOrdini.filter(o => o.table !== tavoloSelezionato);
+        salvaBackupLocale(tuttiGliOrdini);
+        socket.emit('chiudi_conto_tavolo', tavoloSelezionato);
         renderizzaSchermata();
         document.getElementById('cassaSelectTavolo').value = '';
         calcolaContoTavolo();
@@ -345,6 +415,8 @@
 
     function rimuoviOrdine(id) {
       tuttiGliOrdini = tuttiGliOrdini.filter(o => o.id !== id);
+      salvaBackupLocale(tuttiGliOrdini);
+      socket.emit('elimina_ordine', id);
       renderizzaSchermata();
     }
   </script>
