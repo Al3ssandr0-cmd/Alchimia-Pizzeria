@@ -76,6 +76,27 @@
     .order-items li { font-size: 1rem; padding: 3px 0; border-bottom: 1px dashed #334155; }
     .order-notes { background: #0f172a; padding: 8px; border-radius: 6px; font-size: 0.85rem; color: #fbbf24; margin-bottom: 10px; }
 
+    .order-status-pill {
+      display: inline-block; font-size: 0.8rem; font-weight: bold;
+      padding: 4px 10px; border-radius: 999px; margin-bottom: 8px;
+      background: #0f172a; color: var(--text-muted); border: 1px solid #334155;
+    }
+    .order-status-pill.in-prep { color: #fbbf24; border-color: #f59e0b; background: rgba(245, 158, 11, 0.15); }
+    .order-status-pill.attesa-ritiro { color: #34d399; border-color: #10b981; background: rgba(16, 185, 129, 0.15); }
+
+    .asporto-status-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    .btn-stato-asporto {
+      background: #0f172a; color: var(--text); border: 1px solid #475569;
+      padding: 7px 10px; border-radius: 6px; font-size: 0.85rem; font-weight: bold; cursor: pointer;
+    }
+    .btn-stato-asporto:hover { opacity: 0.9; }
+    .btn-stato-asporto.active-prep {
+      background: rgba(245, 158, 11, 0.25); color: #fbbf24; border-color: var(--accent);
+    }
+    .btn-stato-asporto.active-ritiro {
+      background: rgba(16, 185, 129, 0.25); color: #34d399; border-color: var(--success);
+    }
+
     .cassa-box { background: var(--card-bg); border-radius: 12px; padding: 20px; border: 2px solid var(--success); position: sticky; top: 15px; height: fit-content; }
     .cassa-box h2 { color: var(--success); font-size: 1.4rem; margin-bottom: 12px; text-align: center; }
 
@@ -338,6 +359,25 @@
       }
     });
 
+    socket.on('aggiorna_stato', ({ id, stato }) => {
+      const ord = tuttiGliOrdini.find(o => String(o.id) === String(id));
+      if (ord) {
+        ord.stato = stato;
+        salvaBackupLocale(tuttiGliOrdini);
+        renderizzaSchermata();
+      }
+    });
+
+    function impostaStatoAsporto(id, nuovoStato) {
+      const ord = tuttiGliOrdini.find(o => String(o.id) === String(id));
+      if (ord) {
+        ord.stato = nuovoStato;
+      }
+      salvaBackupLocale(tuttiGliOrdini);
+      socket.emit('aggiorna_stato', { id, stato: nuovoStato });
+      renderizzaSchermata();
+    }
+
     function aggiornaOpzioniTavoliCassa() {
       const select = document.getElementById('cassaSelectTavolo');
       if (!select) return;
@@ -419,6 +459,24 @@
           ? (ord.cliente ? `📦 Asporto - ${ord.cliente}` : (ord.table || '📦 Asporto'))
           : ord.table;
 
+        let asportoControlsHtml = '';
+        if (asporto) {
+          const isPrep = ord.stato === 'In preparazione';
+          const isRitiro = ord.stato === 'In attesa del ritiro';
+          const pillClass = isRitiro
+            ? 'order-status-pill attesa-ritiro'
+            : (isPrep ? 'order-status-pill in-prep' : 'order-status-pill');
+          const pillLabel = ord.stato || 'Nuovo ordine';
+
+          asportoControlsHtml = `
+            <div class="${pillClass}">Stato: ${pillLabel}</div>
+            <div class="asporto-status-bar">
+              <button type="button" class="btn-stato-asporto ${isPrep ? 'active-prep' : ''}" onclick="impostaStatoAsporto('${ord.id}', 'In preparazione')">🍳 In preparazione</button>
+              <button type="button" class="btn-stato-asporto ${isRitiro ? 'active-ritiro' : ''}" onclick="impostaStatoAsporto('${ord.id}', 'In attesa del ritiro')">🛍️ In attesa del ritiro</button>
+            </div>
+          `;
+        }
+
         const orderCard = document.createElement('div');
         orderCard.className = `order-card ${asporto ? 'asporto-card' : 'tavolo-card'}`;
         orderCard.innerHTML = `
@@ -428,6 +486,7 @@
           </div>
           ${itemsHtml}
           ${ord.notes ? `<div class="order-notes">📝 ${ord.notes}</div>` : ''}
+          ${asportoControlsHtml}
           <button class="btn-evadi" onclick="rimuoviOrdine('${ord.id}')">✔️ Completa / Rimuovi</button>
         `;
 
