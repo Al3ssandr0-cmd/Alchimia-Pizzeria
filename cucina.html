@@ -47,9 +47,15 @@
     .auth-btn:hover { opacity: 0.92; }
     .auth-error { color: var(--danger); font-size: 0.88rem; margin-top: 10px; min-height: 20px; }
 
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 2px solid #334155; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 2px solid #334155; }
     h1 { color: var(--accent); font-size: 1.8rem; }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .status-badge { background: #166534; color: #4ade80; padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: bold; }
+    .sound-btn {
+      background: #1e293b; color: var(--text); border: 1px solid var(--accent);
+      padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: bold; cursor: pointer;
+    }
+    .sound-btn:hover { background: rgba(245, 158, 11, 0.15); }
 
     .main-container { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
     @media (max-width: 1024px) { .main-container { grid-template-columns: 1fr; } }
@@ -98,7 +104,10 @@
 
   <header>
     <h1>🍕 Pizzeria Alchimia - Dashboard Cucina</h1>
-    <span class="status-badge" id="statusBadge">🟢 Connesso al Server</span>
+    <div class="header-actions">
+      <button type="button" class="sound-btn" id="soundToggleBtn" onclick="testaOSbloccaAudio()">🔊 Test / Attiva Suono</button>
+      <span class="status-badge" id="statusBadge">🟢 Connesso al Server</span>
+    </div>
   </header>
 
   <div class="main-container">
@@ -141,7 +150,55 @@
   </div>
 
   <script>
-    const PASSWORD_CUCINA = 'alchimia2026';
+    const PASSWORD_CUCINA = 'alchimia3';
+    let audioCtx = null;
+
+    function getAudioContext() {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) {
+        audioCtx = new Ctx();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function riproduciSuonoNuovoOrdine() {
+      try {
+        const ctx = getAudioContext();
+        if (!ctx) return;
+
+        const playTone = (freq, startOffset, duration) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+
+          gain.gain.setValueAtTime(0.001, ctx.currentTime + startOffset);
+          gain.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + startOffset + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
+
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + startOffset);
+          osc.stop(ctx.currentTime + startOffset + duration + 0.02);
+        };
+
+        playTone(784, 0, 0.16);
+        playTone(1046.5, 0.18, 0.24);
+      } catch (err) {
+        console.warn('Audio non riprodotto:', err);
+      }
+    }
+
+    function testaOSbloccaAudio() {
+      getAudioContext();
+      riproduciSuonoNuovoOrdine();
+      const btn = document.getElementById('soundToggleBtn');
+      if (btn) btn.innerText = '🔊 Suono Attivo';
+    }
 
     function verificaPassword(event) {
       if (event) event.preventDefault();
@@ -149,6 +206,7 @@
       const errorBox = document.getElementById('authError');
       if (input.value === PASSWORD_CUCINA) {
         errorBox.textContent = '';
+        getAudioContext();
         document.body.classList.remove('locked');
         document.getElementById('authOverlay').style.display = 'none';
       } else {
@@ -189,6 +247,7 @@
     // Ricezione di un singolo nuovo ordine in tempo reale
     socket.on('nuovo_ordine', (ordine) => {
       tuttiGliOrdini.push(ordine);
+      riproduciSuonoNuovoOrdine();
       renderizzaSchermata();
     });
 
