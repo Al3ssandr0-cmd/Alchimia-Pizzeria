@@ -37,18 +37,6 @@
     .field { margin-bottom: 12px; }
     .field label { display: block; font-size: 0.88rem; color: var(--muted); margin-bottom: 5px; }
     .field input, .field select { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 1rem; }
-
-    .domicilio-box {
-      background: #0f172a;
-      border: 1px solid var(--border);
-      border-left: 3px solid var(--accent);
-      border-radius: 8px;
-      padding: 12px;
-      margin-bottom: 12px;
-    }
-    .domicilio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    @media (max-width: 500px) { .domicilio-grid { grid-template-columns: 1fr; } }
-
     .slot-info { font-size: 0.82rem; color: var(--muted); margin-top: 5px; }
     .slot-full { color: var(--danger); font-weight: bold; }
 
@@ -81,39 +69,14 @@
       </div>
 
       <div class="field">
-        <label for="modalitaConsegna">Modalità *</label>
-        <select id="modalitaConsegna" onchange="aggiornaCampiDomicilio()">
-          <option value="ritiro">Ritiro in pizzeria</option>
-          <option value="domicilio">Domicilio</option>
-        </select>
-      </div>
-
-      <div class="domicilio-box" id="campiDomicilio" style="display: none;">
-        <div class="field">
-          <label for="indirizzoVia">Via / Piazza</label>
-          <input type="text" id="indirizzoVia" placeholder="Es. Via Sparano">
-        </div>
-        <div class="domicilio-grid">
-          <div class="field" style="margin-bottom: 0;">
-            <label for="numeroCivico">Numero civico *</label>
-            <input type="text" id="numeroCivico" placeholder="Es. 24">
-          </div>
-          <div class="field" style="margin-bottom: 0;">
-            <label for="citofono">Citofono</label>
-            <input type="text" id="citofono" placeholder="Es. Rossi / Int. 3">
-          </div>
-        </div>
-      </div>
-
-      <div class="field">
-        <label for="fasciaOraria">Fascia oraria (ogni 30 min) *</label>
+        <label for="fasciaOraria">Fascia oraria ritiro (ogni 30 min) *</label>
         <select id="fasciaOraria" onchange="aggiornaInfoFascia()"></select>
         <div class="slot-info" id="slotInfo"></div>
       </div>
 
       <div class="field">
         <label for="noteOrdine">Note (opzionali)</label>
-        <input type="text" id="noteOrdine" placeholder="Es. ben cotta...">
+        <input type="text" id="noteOrdine" placeholder="Es. ben cotta, citofono...">
       </div>
 
       <div id="cartItems">
@@ -138,14 +101,6 @@
 
     function totalePizzeCarrello() {
       return carrello.reduce((sum, it) => sum + (parseInt(it.qty, 10) || 1), 0);
-    }
-
-    function aggiornaCampiDomicilio() {
-      const modalita = document.getElementById('modalitaConsegna').value;
-      const box = document.getElementById('campiDomicilio');
-      if (box) {
-        box.style.display = modalita === 'domicilio' ? 'block' : 'none';
-      }
     }
 
     function renderMenu() {
@@ -296,21 +251,12 @@
       msgBox.textContent = '';
 
       const cliente = document.getElementById('nomeCliente').value.trim();
-      const modalita = document.getElementById('modalitaConsegna').value;
-      const via = document.getElementById('indirizzoVia').value.trim();
-      const civico = document.getElementById('numeroCivico').value.trim();
-      const citofono = document.getElementById('citofono').value.trim();
       const fascia = document.getElementById('fasciaOraria').value;
-      const noteUtente = document.getElementById('noteOrdine').value.trim();
+      const notes = document.getElementById('noteOrdine').value.trim();
 
       if (!cliente) {
         msgBox.className = 'msg-box msg-err';
-        msgBox.textContent = 'Inserisci nome o cognome per l\'ordine.';
-        return;
-      }
-      if (modalita === 'domicilio' && !civico) {
-        msgBox.className = 'msg-box msg-err';
-        msgBox.textContent = 'Inserisci il numero civico per la consegna a domicilio.';
+        msgBox.textContent = 'Inserisci nome o cognome per l\'ordine d\'asporto.';
         return;
       }
       if (carrello.length === 0) {
@@ -319,35 +265,20 @@
         return;
       }
 
-      const partiIndirizzo = [];
-      if (modalita === 'domicilio') {
-        const recapito = [via, civico ? `n. ${civico}` : ''].filter(Boolean).join(', ');
-        if (recapito) partiIndirizzo.push(`Domicilio: ${recapito}`);
-        if (citofono) partiIndirizzo.push(`Citofono: ${citofono}`);
-      } else {
-        partiIndirizzo.push('Ritiro in pizzeria');
-      }
-      if (noteUtente) partiIndirizzo.push(noteUtente);
-
       const orderData = {
         id: 'asp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         tipo: 'asporto',
-        modalitaConsegna: modalita,
-        table: modalita === 'domicilio' ? `Domicilio - ${cliente}` : `Asporto - ${cliente}`,
+        table: `Asporto - ${cliente}`,
         cliente,
-        indirizzo: modalita === 'domicilio' ? { via, civico, citofono } : null,
         slot: fascia,
         time: fascia,
-        notes: partiIndirizzo.join(' | '),
+        notes,
         items: carrello.map(it => ({ ...it }))
       };
 
       socket.emit('nuovo_ordine', orderData, (risposta) => {
         if (risposta && risposta.ok) {
           carrello = [];
-          document.getElementById('indirizzoVia').value = '';
-          document.getElementById('numeroCivico').value = '';
-          document.getElementById('citofono').value = '';
           document.getElementById('noteOrdine').value = '';
           renderCarrello();
           aggiornaInfoFascia();
