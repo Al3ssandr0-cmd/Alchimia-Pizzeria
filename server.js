@@ -7,7 +7,6 @@ const path = require('path');
 const app = express();
 const server = http.createServer(app);
 
-// Inizializzazione Socket.io
 const io = new Server(server, {
   cors: {
     origin: "*",
@@ -16,8 +15,6 @@ const io = new Server(server, {
 });
 
 app.use(express.json({ limit: '2mb' }));
-
-// Serve i file HTML direttamente dalla radice principale (__dirname)
 app.use(express.static(__dirname));
 
 const ORDINI_FILE = path.join(__dirname, 'ordini.json');
@@ -114,7 +111,6 @@ function aggiornaEBroadcastMenu() {
   io.emit('menu_aggiornato', menuCorrente);
 }
 
-// Endpoint per ripristinare o sincronizzare backup locale se il server si riavvia
 app.post('/api/sync-backup', (req, res) => {
   const { ordini, menu } = req.body || {};
   if (Array.isArray(ordini)) {
@@ -131,11 +127,9 @@ app.post('/api/sync-backup', (req, res) => {
 io.on('connection', (socket) => {
   console.log('⚡ Client connesso:', socket.id);
 
-  // Invia ordini e menu alla connessione
   socket.emit('lista_ordini', leggiOrdini());
   socket.emit('menu_aggiornato', menuCorrente);
 
-  // Ricezione ordine da menu.html o asporto.html
   socket.on('nuovo_ordine', (orderData) => {
     console.log('📩 Ordine ricevuto:', orderData.id);
     
@@ -145,11 +139,9 @@ io.on('connection', (socket) => {
       salvaOrdini(ordini);
     }
 
-    // Inoltra l'ordine a tutti (cucina inclusa)
     io.emit('nuovo_ordine', orderData);
   });
 
-  // Aggiornamento stato dalla cucina
   socket.on('aggiorna_stato', ({ id, stato }) => {
     const ordini = leggiOrdini();
     const ordine = ordini.find(o => o.id === id);
@@ -160,14 +152,12 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Rimozione definitiva di un singolo ordine evaso/completato
   socket.on('elimina_ordine', (id) => {
-    const ordini = leggiOrdini().filter(o => o.id !== id);
+    const ordini = leggiOrdini().filter(o => String(o.id) !== String(id));
     salvaOrdini(ordini);
     io.emit('lista_ordini', ordini);
   });
 
-  // Chiusura e saldo definitivo di tutti gli ordini di un tavolo
   socket.on('chiudi_conto_tavolo', (tavolo) => {
     const ordini = leggiOrdini().filter(o => o.table !== tavolo);
     salvaOrdini(ordini);
