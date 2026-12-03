@@ -15,7 +15,7 @@ const io = new Server(server, {
   }
 });
 
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
 
 // Serve i file HTML direttamente dalla radice principale (__dirname)
 app.use(express.static(__dirname));
@@ -58,17 +58,19 @@ function leggiOrdini() {
   try {
     if (fs.existsSync(ORDINI_FILE)) {
       const data = fs.readFileSync(ORDINI_FILE, 'utf8');
-      return JSON.parse(data);
+      const parsed = JSON.parse(data);
+      return Array.isArray(parsed) ? parsed : [];
     }
   } catch (err) {
     console.error('Errore lettura ordini.json:', err);
   }
+  salvaOrdini([]);
   return [];
 }
 
 function salvaOrdini(ordini) {
   try {
-    fs.writeFileSync(ORDINI_FILE, JSON.stringify(ordini, null, 2), 'utf8');
+    fs.writeFileSync(ORDINI_FILE, JSON.stringify(Array.isArray(ordini) ? ordini : [], null, 2), 'utf8');
   } catch (err) {
     console.error('Errore scrittura ordini.json:', err);
   }
@@ -77,7 +79,8 @@ function salvaOrdini(ordini) {
 function leggiMenu() {
   try {
     if (fs.existsSync(MENU_FILE)) {
-      return JSON.parse(fs.readFileSync(MENU_FILE, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(MENU_FILE, 'utf8'));
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch (err) {
     console.error('Errore lettura menu.json:', err);
@@ -111,6 +114,20 @@ function aggiornaEBroadcastMenu() {
   io.emit('menu_aggiornato', menuCorrente);
 }
 
+// Endpoint per ripristinare o sincronizzare backup locale se il server si riavvia
+app.post('/api/sync-backup', (req, res) => {
+  const { ordini, menu } = req.body || {};
+  if (Array.isArray(ordini)) {
+    salvaOrdini(ordini);
+    io.emit('lista_ordini', ordini);
+  }
+  if (Array.isArray(menu) && menu.length > 0) {
+    menuCorrente = menu;
+    aggiornaEBroadcastMenu();
+  }
+  res.json({ ok: true });
+});
+
 io.on('connection', (socket) => {
   console.log('⚡ Client connesso:', socket.id);
 
@@ -123,8 +140,10 @@ io.on('connection', (socket) => {
     console.log('📩 Ordine ricevuto:', orderData.id);
     
     const ordini = leggiOrdini();
-    ordini.push(orderData);
-    salvaOrdini(ordini);
+    if (!ordini.some(o => o.id === orderData.id)) {
+      ordini.push(orderData);
+      salvaOrdini(ordini);
+    }
 
     // Inoltra l'ordine a tutti (cucina inclusa)
     io.emit('nuovo_ordine', orderData);
@@ -139,6 +158,20 @@ io.on('connection', (socket) => {
       salvaOrdini(ordini);
       io.emit('aggiorna_stato', { id, stato });
     }
+  });
+
+  // Rimozione definitiva di un singolo ordine evaso/completato
+  socket.on('elimina_ordine', (id) => {
+    const ordini = leggiOrdini().filter(o => o.id !== id);
+    salvaOrdini(ordini);
+    io.emit('lista_ordini', ordini);
+  });
+
+  // Chiusura e saldo definitivo di tutti gli ordini di un tavolo
+  socket.on('chiudi_conto_tavolo', (tavolo) => {
+    const ordini = leggiOrdini().filter(o => o.table !== tavolo);
+    salvaOrdini(ordini);
+    io.emit('lista_ordini', ordini);
   });
 
   // --- GESTIONE MENU DA ADMIN ---
