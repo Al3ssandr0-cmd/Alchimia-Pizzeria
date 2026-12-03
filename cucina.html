@@ -77,15 +77,24 @@
     .order-notes { background: #0f172a; padding: 8px; border-radius: 6px; font-size: 0.85rem; color: #fbbf24; margin-bottom: 10px; }
 
     .cassa-box { background: var(--card-bg); border-radius: 12px; padding: 20px; border: 2px solid var(--success); position: sticky; top: 15px; height: fit-content; }
-    .cassa-box h2 { color: var(--success); font-size: 1.4rem; margin-bottom: 15px; text-align: center; }
-    
-    .select-tavolo { width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: var(--text); font-size: 1.1rem; margin-bottom: 15px; font-weight: bold; }
+    .cassa-box h2 { color: var(--success); font-size: 1.4rem; margin-bottom: 12px; text-align: center; }
+
+    .cassa-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 15px; }
+    .cassa-tab {
+      padding: 10px; border-radius: 8px; border: 1px solid #334155;
+      background: #0f172a; color: var(--text-muted); font-weight: bold; cursor: pointer;
+    }
+    .cassa-tab.active-tavolo { background: rgba(59, 130, 246, 0.2); color: var(--table-color); border-color: var(--table-color); }
+    .cassa-tab.active-asporto { background: rgba(245, 158, 11, 0.2); color: var(--accent); border-color: var(--accent); }
+
+    .select-tavolo { width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: var(--text); font-size: 1.05rem; margin-bottom: 15px; font-weight: bold; }
 
     .conto-summary { background: #0f172a; border-radius: 8px; padding: 15px; min-height: 150px; margin-bottom: 15px; border: 1px solid #334155; }
     .conto-item { display: flex; justify-content: space-between; font-size: 0.95rem; margin-bottom: 8px; border-bottom: 1px dashed #334155; padding-bottom: 4px; }
     .conto-totale { font-size: 1.3rem; font-weight: bold; color: var(--success); text-align: right; margin-top: 15px; border-top: 2px solid var(--success); padding-top: 10px; }
 
-    .btn-salda { width: 100%; background: var(--success); color: #fff; border: none; padding: 12px; border-radius: 8px; font-size: 1.1rem; font-weight: bold; cursor: pointer; }
+    .btn-salda { width: 100%; background: var(--success); color: #fff; border: none; padding: 12px; border-radius: 8px; font-size: 1.05rem; font-weight: bold; cursor: pointer; }
+    .btn-salda.asporto-btn { background: var(--accent); color: #0f172a; }
     .btn-salda:hover { opacity: 0.9; }
     .btn-evadi { background: #334155; color: #fff; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; width: 100%; margin-top: 5px; }
   </style>
@@ -126,17 +135,38 @@
     </div>
 
     <div class="cassa-box">
-      <h2>💶 Cassa & Conto Tavoli</h2>
-      <label style="font-size: 0.9rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Seleziona Tavolo per il Conto:</label>
-      <select class="select-tavolo" id="cassaSelectTavolo" onchange="calcolaContoTavolo()">
-        <option value="">-- Scegli Tavolo --</option>
-      </select>
+      <h2>💶 Cassa & Chiusura</h2>
 
-      <div class="conto-summary" id="contoSummary">
-        <p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Seleziona un tavolo per vedere il riepilogo del conto.</p>
+      <div class="cassa-tabs">
+        <button type="button" class="cassa-tab active-tavolo" id="tabCassaTavoli" onclick="cambiaModalitaCassa('tavoli')">🍽️ Tavoli (Sala)</button>
+        <button type="button" class="cassa-tab" id="tabCassaAsporto" onclick="cambiaModalitaCassa('asporto')">📦 Asporto</button>
       </div>
 
-      <button class="btn-salda" onclick="chiudiContoTavolo()">CHIUDI & SALDA CONTO</button>
+      <div id="pannelloCassaTavoli">
+        <label style="font-size: 0.9rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Seleziona Tavolo per il Conto:</label>
+        <select class="select-tavolo" id="cassaSelectTavolo" onchange="calcolaContoTavolo()">
+          <option value="">-- Scegli Tavolo --</option>
+        </select>
+
+        <div class="conto-summary" id="contoSummary">
+          <p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Seleziona un tavolo per vedere il riepilogo del conto.</p>
+        </div>
+
+        <button class="btn-salda" onclick="chiudiContoTavolo()">CHIUDI & SALDA CONTO TAVOLO</button>
+      </div>
+
+      <div id="pannelloCassaAsporto" style="display: none;">
+        <label style="font-size: 0.9rem; color: var(--text-muted); display: block; margin-bottom: 5px;">Seleziona Ordine d'Asporto da Saldare:</label>
+        <select class="select-tavolo" id="cassaSelectAsporto" onchange="calcolaContoAsporto()">
+          <option value="">-- Scegli Ordine Asporto --</option>
+        </select>
+
+        <div class="conto-summary" id="contoSummaryAsporto">
+          <p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Seleziona un ordine d'asporto per vedere il riepilogo.</p>
+        </div>
+
+        <button class="btn-salda asporto-btn" onclick="chiudiContoAsporto()">CHIUDI & SALDA ASPORTO</button>
+      </div>
     </div>
 
   </div>
@@ -145,6 +175,13 @@
     const PASSWORD_CUCINA = 'alchimia3';
     const STORAGE_KEY_ORDINI = 'alchimia_cucina_ordini_v1';
     let audioCtx = null;
+
+    function isOrdineAsporto(ord) {
+      return ord && (
+        ord.tipo === 'asporto' ||
+        (ord.table && ord.table.toLowerCase().includes('asporto'))
+      );
+    }
 
     function salvaBackupLocale(ordini) {
       try {
@@ -226,13 +263,34 @@
       }
     }
 
+    function cambiaModalitaCassa(tipo) {
+      const tabTavoli = document.getElementById('tabCassaTavoli');
+      const tabAsporto = document.getElementById('tabCassaAsporto');
+      const panTavoli = document.getElementById('pannelloCassaTavoli');
+      const panAsporto = document.getElementById('pannelloCassaAsporto');
+
+      if (tipo === 'asporto') {
+        tabTavoli.className = 'cassa-tab';
+        tabAsporto.className = 'cassa-tab active-asporto';
+        panTavoli.style.display = 'none';
+        panAsporto.style.display = 'block';
+        calcolaContoAsporto();
+      } else {
+        tabTavoli.className = 'cassa-tab active-tavolo';
+        tabAsporto.className = 'cassa-tab';
+        panTavoli.style.display = 'block';
+        panAsporto.style.display = 'none';
+        calcolaContoTavolo();
+      }
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
       aggiornaOpzioniTavoliCassa();
+      aggiornaOpzioniAsportoCassa();
       const input = document.getElementById('authPasswordInput');
       if (input) input.focus();
     });
 
-    // Connessione Socket.io sicura e assoluta verso Render
     const SOCKET_URL = window.location.origin.includes('onrender.com') 
       ? window.location.origin 
       : 'https://alchimia-pizzeria.onrender.com';
@@ -257,12 +315,10 @@
       document.getElementById('statusBadge').innerText = '🔴 Disconnesso';
     });
 
-    // Ricezione della lista completa degli ordini dal server (evento emesso dal server.js all'avvio)
     socket.on('lista_ordini', (ordini) => {
       const serverList = Array.isArray(ordini) ? ordini : [];
       const localBackup = leggiBackupLocale();
 
-      // Se il server ha appena riavviato ed è vuoto ma abbiamo un backup locale non vuoto, ripristina
       if (serverList.length === 0 && localBackup && localBackup.length > 0) {
         tuttiGliOrdini = localBackup;
         sincronizzaBackupVersoServer(tuttiGliOrdini);
@@ -273,7 +329,6 @@
       renderizzaSchermata();
     });
 
-    // Ricezione di un singolo nuovo ordine in tempo reale
     socket.on('nuovo_ordine', (ordine) => {
       if (!tuttiGliOrdini.some(o => o.id === ordine.id)) {
         tuttiGliOrdini.push(ordine);
@@ -293,7 +348,7 @@
         tavoliSet.add(`Tavolo ${i}`);
       }
       tuttiGliOrdini.forEach(ord => {
-        if (ord.table && ord.table.toLowerCase().includes('tavolo')) {
+        if (!isOrdineAsporto(ord) && ord.table) {
           tavoliSet.add(ord.table);
         }
       });
@@ -318,6 +373,29 @@
       }
     }
 
+    function aggiornaOpzioniAsportoCassa() {
+      const select = document.getElementById('cassaSelectAsporto');
+      if (!select) return;
+      const valorePrecedente = select.value;
+
+      const ordiniAsporto = tuttiGliOrdini.filter(isOrdineAsporto);
+      select.innerHTML = '<option value="">-- Scegli Ordine Asporto --</option>';
+
+      ordiniAsporto.forEach(ord => {
+        const opt = document.createElement('option');
+        opt.value = ord.id;
+        const etichetta = ord.cliente
+          ? `${ord.cliente} (${ord.slot || ord.time || 'Asporto'})`
+          : `${ord.table || 'Asporto'} (${ord.slot || ord.time || ''})`;
+        opt.textContent = etichetta;
+        select.appendChild(opt);
+      });
+
+      if (valorePrecedente && ordiniAsporto.some(o => String(o.id) === String(valorePrecedente))) {
+        select.value = valorePrecedente;
+      }
+    }
+
     function renderizzaSchermata() {
       const containerTavoli = document.getElementById('listaOrdiniTavoli');
       const containerAsporto = document.getElementById('listaOrdiniAsporto');
@@ -326,37 +404,44 @@
       containerAsporto.innerHTML = '';
 
       tuttiGliOrdini.forEach(ord => {
-        const isTavolo = ord.table && ord.table.toLowerCase().includes('tavolo');
+        const asporto = isOrdineAsporto(ord);
 
         let itemsHtml = '<ul class="order-items">';
         if (ord.items && Array.isArray(ord.items)) {
           ord.items.forEach(it => {
-            itemsHtml += `<li><strong>1x</strong> ${it.name} (€${(it.price || 0).toFixed(2)})</li>`;
+            const qty = parseInt(it.qty, 10) || 1;
+            itemsHtml += `<li><strong>${qty}x</strong> ${it.name} (€${((it.price || 0) * qty).toFixed(2)})</li>`;
           });
         }
         itemsHtml += '</ul>';
 
+        const titoloCard = asporto
+          ? (ord.cliente ? `📦 Asporto - ${ord.cliente}` : (ord.table || '📦 Asporto'))
+          : ord.table;
+
         const orderCard = document.createElement('div');
-        orderCard.className = `order-card ${isTavolo ? 'tavolo-card' : 'asporto-card'}`;
+        orderCard.className = `order-card ${asporto ? 'asporto-card' : 'tavolo-card'}`;
         orderCard.innerHTML = `
           <div class="order-header">
-            <span>${ord.table}</span>
-            <span style="font-size:0.85rem; color:var(--accent);">${ord.time || ''}</span>
+            <span>${titoloCard}</span>
+            <span style="font-size:0.85rem; color:var(--accent);">${ord.slot || ord.time || ''}</span>
           </div>
           ${itemsHtml}
           ${ord.notes ? `<div class="order-notes">📝 ${ord.notes}</div>` : ''}
           <button class="btn-evadi" onclick="rimuoviOrdine('${ord.id}')">✔️ Completa / Rimuovi</button>
         `;
 
-        if (isTavolo) {
-          containerTavoli.appendChild(orderCard);
-        } else {
+        if (asporto) {
           containerAsporto.appendChild(orderCard);
+        } else {
+          containerTavoli.appendChild(orderCard);
         }
       });
 
       aggiornaOpzioniTavoliCassa();
+      aggiornaOpzioniAsportoCassa();
       calcolaContoTavolo();
+      calcolaContoAsporto();
     }
 
     function calcolaContoTavolo() {
@@ -368,7 +453,7 @@
         return;
       }
 
-      const ordiniTavolo = tuttiGliOrdini.filter(o => o.table === tavoloSelezionato);
+      const ordiniTavolo = tuttiGliOrdini.filter(o => !isOrdineAsporto(o) && o.table === tavoloSelezionato);
 
       if (ordiniTavolo.length === 0) {
         summaryBox.innerHTML = `<p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Nessun ordine attivo per <strong>${tavoloSelezionato}</strong>.</p>`;
@@ -376,23 +461,64 @@
       }
 
       let totaleConto = 0;
-      let html = `<h3 style="color:var(--table-color); margin-bottom:10px;">${tavoloSelezionato}</h3>`;
+      let html = `<h3 style="color:var(--table-color); margin-bottom:10px;">${tavoloSelezionato} (Sala)</h3>`;
 
       ordiniTavolo.forEach(ord => {
         if (ord.items && Array.isArray(ord.items)) {
           ord.items.forEach(it => {
-            totaleConto += (it.price || 0);
+            const qty = parseInt(it.qty, 10) || 1;
+            const sub = (it.price || 0) * qty;
+            totaleConto += sub;
             html += `
               <div class="conto-item">
-                <span>${it.name}</span>
-                <span>€ ${(it.price || 0).toFixed(2)}</span>
+                <span>${qty}x ${it.name}</span>
+                <span>€ ${sub.toFixed(2)}</span>
               </div>
             `;
           });
         }
       });
 
-      html += `<div class="conto-totale">Totale: € ${totaleConto.toFixed(2)}</div>`;
+      html += `<div class="conto-totale">Totale Tavolo: € ${totaleConto.toFixed(2)}</div>`;
+      summaryBox.innerHTML = html;
+    }
+
+    function calcolaContoAsporto() {
+      const ordineId = document.getElementById('cassaSelectAsporto').value;
+      const summaryBox = document.getElementById('contoSummaryAsporto');
+
+      if (!ordineId) {
+        summaryBox.innerHTML = '<p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Seleziona un ordine d\'asporto per vedere il riepilogo.</p>';
+        return;
+      }
+
+      const ord = tuttiGliOrdini.find(o => isOrdineAsporto(o) && String(o.id) === String(ordineId));
+      if (!ord) {
+        summaryBox.innerHTML = '<p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Ordine non trovato.</p>';
+        return;
+      }
+
+      let totaleConto = 0;
+      const intestazione = ord.cliente
+        ? `${ord.cliente} (${ord.slot || ord.time || 'Asporto'})`
+        : (ord.table || 'Asporto');
+      let html = `<h3 style="color:var(--accent); margin-bottom:10px;">${intestazione}</h3>`;
+
+      if (ord.items && Array.isArray(ord.items)) {
+        ord.items.forEach(it => {
+          const qty = parseInt(it.qty, 10) || 1;
+          const sub = (it.price || 0) * qty;
+          totaleConto += sub;
+          html += `
+            <div class="conto-item">
+              <span>${qty}x ${it.name}</span>
+              <span>€ ${sub.toFixed(2)}</span>
+            </div>
+          `;
+        });
+      }
+
+      html += `<div class="conto-totale" style="color:var(--accent); border-top-color:var(--accent);">Totale Asporto: € ${totaleConto.toFixed(2)}</div>`;
       summaryBox.innerHTML = html;
     }
 
@@ -403,8 +529,8 @@
         return;
       }
 
-      if (confirm(`Confermi di aver incassato il conto per ${tavoloSelezionato}? Gli ordini di questo tavolo verranno liberati.`)) {
-        tuttiGliOrdini = tuttiGliOrdini.filter(o => o.table !== tavoloSelezionato);
+      if (confirm(`Confermi di aver incassato il conto del locale per ${tavoloSelezionato}?`)) {
+        tuttiGliOrdini = tuttiGliOrdini.filter(o => isOrdineAsporto(o) || o.table !== tavoloSelezionato);
         salvaBackupLocale(tuttiGliOrdini);
         socket.emit('chiudi_conto_tavolo', tavoloSelezionato);
         renderizzaSchermata();
@@ -413,8 +539,30 @@
       }
     }
 
+    function chiudiContoAsporto() {
+      const ordineId = document.getElementById('cassaSelectAsporto').value;
+      if (!ordineId) {
+        alert("Seleziona prima un ordine d'asporto da saldare!");
+        return;
+      }
+
+      const ord = tuttiGliOrdini.find(o => isOrdineAsporto(o) && String(o.id) === String(ordineId));
+      const nomeOrdine = ord && ord.cliente
+        ? `${ord.cliente} (${ord.slot || ord.time || 'Asporto'})`
+        : 'questo ordine d\'asporto';
+
+      if (confirm(`Confermi di aver incassato e chiuso l'ordine d'asporto per ${nomeOrdine}?`)) {
+        tuttiGliOrdini = tuttiGliOrdini.filter(o => String(o.id) !== String(ordineId));
+        salvaBackupLocale(tuttiGliOrdini);
+        socket.emit('elimina_ordine', ordineId);
+        renderizzaSchermata();
+        document.getElementById('cassaSelectAsporto').value = '';
+        calcolaContoAsporto();
+      }
+    }
+
     function rimuoviOrdine(id) {
-      tuttiGliOrdini = tuttiGliOrdini.filter(o => o.id !== id);
+      tuttiGliOrdini = tuttiGliOrdini.filter(o => String(o.id) !== String(id));
       salvaBackupLocale(tuttiGliOrdini);
       socket.emit('elimina_ordine', id);
       renderizzaSchermata();
