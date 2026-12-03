@@ -419,6 +419,8 @@
     const FASCE_DEFAULT = ['19:00', '19:30', '20:00', '20:30', '21:00', '21:30', '22:00', '22:30'];
     const MAX_PIZZE_PER_FASCIA = 20;
 
+    let carrelloCorrente = [];
+
     const euro = n => n.toFixed(2).replace('.', ',');
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -601,8 +603,6 @@
         }
       })
       .catch(() => {});
-
-    let carrelloCorrente = [];
 
     function aggiungiAlCarrello(nome, prezzo, fromEl) {
       carrelloCorrente.push({ name: nome, price: prezzo, qty: 1, selectedExtras: [] });
