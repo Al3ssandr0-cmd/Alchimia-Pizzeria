@@ -424,6 +424,9 @@
 
     (function buildMenu() {
       const main = document.getElementById('menu'), nav = document.getElementById('catNav');
+      if (!main || !nav) return;
+      nav.innerHTML = '';
+      main.innerHTML = '';
       MENU.forEach(sec => {
         nav.insertAdjacentHTML('beforeend', `<a href="#${sec.id}" data-sec="${sec.id}">${esc(sec.titolo)}</a>`);
         let html = `<section class="menu-section" id="${sec.id}"><div class="section-head"><h2>${esc(sec.titolo)}</h2><span class="count">${sec.pizze.length}</span></div>`;
@@ -438,19 +441,24 @@
             </div>
             <div class="card-side">
               <div class="price"><small>€</small>${euro(prezzo)}</div>
-              <button class="add" type="button"><span class="plus">+</span><span class="lbl">Aggiungi</span></button>
+              <button class="add" type="button" data-add-name="${esc(full)}" data-add-price="${prezzo}"><span class="plus">+</span><span class="lbl">Aggiungi</span></button>
             </div>
           </article>`;
         });
         main.insertAdjacentHTML('beforeend', html + '</section>');
       });
-      main.addEventListener('click', e => {
-        const b = e.target.closest('.add');
-        if (!b) return;
-        const card = b.closest('.card');
-        aggiungiAlCarrello(card.dataset.name, parseFloat(card.dataset.price), b);
-      });
     })();
+
+    document.addEventListener('click', e => {
+      const b = e.target.closest('#menu .add');
+      if (!b) return;
+      e.preventDefault();
+      const card = b.closest('.card');
+      const nome = b.dataset.addName || (card && card.dataset.name);
+      const prezzo = parseFloat(b.dataset.addPrice || (card && card.dataset.price) || '0');
+      if (!nome || isNaN(prezzo)) return;
+      aggiungiAlCarrello(nome, prezzo, b);
+    });
 
     const stripe = Stripe('pk_test_12345');
     let elements, cardElement;
@@ -599,7 +607,11 @@
     function aggiungiAlCarrello(nome, prezzo, fromEl) {
       carrelloCorrente.push({ name: nome, price: prezzo, qty: 1, selectedExtras: [] });
       aggiornaVistaCarrello();
+      if (typeof toast === 'function') {
+        toast(`Aggiunta: ${nome}`, 'ok');
+      }
     }
+
     function rimuoviUno(nome) {
       for (let i = carrelloCorrente.length - 1; i >= 0; i--) {
         if (carrelloCorrente[i].name === nome) { carrelloCorrente.splice(i, 1); break; }
@@ -612,30 +624,43 @@
       const gruppi = new Map();
       let totale = 0;
       carrelloCorrente.forEach(it => {
-        totale += it.price;
-        const g = gruppi.get(it.name) || { name: it.name, price: it.price, qty: 0 };
-        g.qty++; gruppi.set(it.name, g);
+        const p = parseFloat(it.price) || 0;
+        totale += p;
+        const g = gruppi.get(it.name) || { name: it.name, price: p, qty: 0 };
+        g.qty++;
+        gruppi.set(it.name, g);
       });
 
-      if (!carrelloCorrente.length) {
-        summary.innerHTML = '<div class="cart-empty">Nessuna pizza selezionata.</div>';
-      } else {
-        let html = '<ul class="cart-list">';
-        gruppi.forEach(g => {
-          html += `<li class="cart-row"><div class="name">${esc(g.name)}</div><div class="stepper"><button type="button" data-act="minus" data-name="${esc(g.name)}">−</button><span>${g.qty}</span><button type="button" data-act="plus" data-name="${esc(g.name)}" data-price="${g.price}">+</button></div><div class="line-tot">€ ${euro(g.price * g.qty)}</div></li>`;
-        });
-        summary.innerHTML = html + `</ul><div class="cart-total"><span>Totale</span><strong>€ ${euro(totale)}</strong></div>`;
+      if (summary) {
+        if (!carrelloCorrente.length) {
+          summary.innerHTML = '<div class="cart-empty">Nessuna pizza selezionata.</div>';
+        } else {
+          let html = '<ul class="cart-list">';
+          gruppi.forEach(g => {
+            html += `<li class="cart-row"><div class="name">${esc(g.name)}</div><div class="stepper"><button type="button" data-act="minus" data-name="${esc(g.name)}">−</button><span>${g.qty}</span><button type="button" data-act="plus" data-name="${esc(g.name)}" data-price="${g.price}">+</button></div><div class="line-tot">€ ${euro(g.price * g.qty)}</div></li>`;
+          });
+          summary.innerHTML = html + `</ul><div class="cart-total"><span>Totale</span><strong>€ ${euro(totale)}</strong></div>`;
+        }
       }
-      document.querySelectorAll('.card').forEach(c => {
+
+      document.querySelectorAll('#menu .card').forEach(c => {
         const g = gruppi.get(c.dataset.name);
         c.classList.toggle('in-cart', !!g);
-        c.querySelector('.qty-badge').textContent = g ? '×' + g.qty : '';
+        const badge = c.querySelector('.qty-badge');
+        if (badge) badge.textContent = g ? '×' + g.qty : '';
       });
-      const bar = document.getElementById('cart-bar'), n = carrelloCorrente.length;
-      document.getElementById('cbCount').textContent = n;
-      document.getElementById('cbText').innerHTML = `${n} pizze · <b>€ ${euro(totale)}</b>`;
-      bar.classList.toggle('show', n > 0);
-      aggiornaStatoFasciaSelezionata();
+
+      const bar = document.getElementById('cart-bar');
+      const n = carrelloCorrente.length;
+      const cbCount = document.getElementById('cbCount');
+      const cbText = document.getElementById('cbText');
+      if (cbCount) cbCount.textContent = n;
+      if (cbText) cbText.innerHTML = `${n} pizze · <b>€ ${euro(totale)}</b>`;
+      if (bar) bar.classList.toggle('show', n > 0);
+
+      if (typeof aggiornaStatoFasciaSelezionata === 'function') {
+        aggiornaStatoFasciaSelezionata();
+      }
     }
 
     document.getElementById('cartSummary').addEventListener('click', e => {
@@ -643,6 +668,11 @@
       if (!b) return;
       if (b.dataset.act === 'minus') rimuoviUno(b.dataset.name);
       else { carrelloCorrente.push({ name: b.dataset.name, price: parseFloat(b.dataset.price), qty: 1 }); aggiornaVistaCarrello(); }
+    });
+
+    document.getElementById('cbGo').addEventListener('click', () => {
+      const box = document.getElementById('cartBox');
+      if (box) box.scrollIntoView({ behavior: 'smooth' });
     });
 
     function toast(msg, tipo) {
