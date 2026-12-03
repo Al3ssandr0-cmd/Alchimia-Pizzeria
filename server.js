@@ -19,6 +19,12 @@ app.use(express.static(__dirname));
 
 const ORDINI_FILE = path.join(__dirname, 'ordini.json');
 const MENU_FILE = path.join(__dirname, 'menu.json');
+const MAX_PIZZE_PER_FASCIA = 20;
+
+const FASCE_ORARIE_ASPORTO = [
+  '19:00', '19:30', '20:00', '20:30',
+  '21:00', '21:30', '22:00', '22:30'
+];
 
 const DEFAULT_MENU = [
   { id: 'classiche', titolo: 'Le Classiche', pizze: [
@@ -111,11 +117,53 @@ function aggiornaEBroadcastMenu() {
   io.emit('menu_aggiornato', menuCorrente);
 }
 
+function contaPizzeOrdine(ordine) {
+  if (!ordine || !Array.isArray(ordine.items)) return 0;
+  return ordine.items.reduce((acc, it) => acc + (parseInt(it.qty, 10) || 1), 0);
+}
+
+function calcolaDisponibilitaFasce(ordini) {
+  const conteggioPerFascia = {};
+  FASCE_ORARIE_ASPORTO.forEach(f => { conteggioPerFascia[f] = 0; });
+
+  (Array.isArray(ordini) ? ordini : []).forEach(ord => {
+    const isAsporto = ord.tipo === 'asporto' || (ord.table && ord.table.toLowerCase().includes('asporto'));
+    const fascia = ord.slot || ord.time;
+    if (isAsporto && fascia && Object.prototype.hasOwnProperty.call(conteggioPerFascia, fascia)) {
+      conteggioPerFascia[fascia] += contaPizzeOrdine(ord);
+    }
+  });
+
+  return FASCE_ORARIE_ASPORTO.map(fascia => {
+    const occupate = conteggioPerFascia[fascia] || 0;
+    const residue = Math.max(0, MAX_PIZZE_PER_FASCIA - occupate);
+    return {
+      fascia,
+      occupate,
+      residue,
+      massimo: MAX_PIZZE_PER_FASCIA,
+      disponibile: residue > 0
+    };
+  });
+}
+
+function broadcastDisponibilitaFasce(ordini) {
+  io.emit('disponibilita_fasce_asporto', calcolaDisponibilitaFasce(ordini));
+}
+
+app.get('/api/fasce-asporto', (req, res) => {
+  res.json({
+    maxPizze: MAX_PIZZE_PER_FASCIA,
+    fasce: calcolaDisponibilitaFasce(leggiOrdini())
+  });
+});
+
 app.post('/api/sync-backup', (req, res) => {
   const { ordini, menu } = req.body || {};
   if (Array.isArray(ordini)) {
     salvaOrdini(ordini);
     io.emit('lista_ordini', ordini);
+    broadcastDisponibilitaFasce(ordini);
   }
   if (Array.isArray(menu) && menu.length > 0) {
     menuCorrente = menu;
@@ -127,24 +175,53 @@ app.post('/api/sync-backup', (req, res) => {
 io.on('connection', (socket) => {
   console.log('⚡ Client connesso:', socket.id);
 
-  socket.emit('lista_ordini', leggiOrdini());
+  const ordiniAttuali = leggiOrdini();
+  socket.emit('lista_ordini', ordiniAttuali);
+  socket.emit('disponibilita_fasce_asporto', calcolaDisponibilitaFasce(ordiniAttuali));
   socket.emit('menu_aggiornato', menuCorrente);
 
-  socket.on('nuovo_ordine', (orderData) => {
-    console.log('📩 Ordine ricevuto:', orderData.id);
-    
+  socket.on('nuovo_ordine', (orderData, callback) => {
     const ordini = leggiOrdini();
+    const isAsporto = orderData && (orderData.tipo === 'asporto' || (orderData.table && orderData.table.toLowerCase().includes('asporto')));
+
+    if (isAsporto) {
+      const fascia = orderData.slot || orderData.time;
+      const pizzeNuovoOrdine = contaPizzeOrdine(orderData);
+      const fasceInfo = calcolaDisponibilitaFasce(ordini);
+      const infoFascia = fasceInfo.find(f => f.fascia === fascia);
+
+      if (!infoFascia) {
+        if (typeof callback === 'function') callback({ ok: false, motivo: 'Fascia oraria non valida.' });
+        return;
+      }
+      if (pizzeNuovoOrdine <= 0) {
+        if (typeof callback === 'function') callback({ ok: false, motivo: 'Seleziona almeno una pizza.' });
+        return;
+      }
+      if (infoFascia.occupate + pizzeNuovoOrdine > MAX_PIZZE_PER_FASCIA) {
+        if (typeof callback === 'function') {
+          callback({
+            ok: false,
+            motivo: `Per le ${fascia} restano solo ${infoFascia.residue} pizze disponibili su ${MAX_PIZZE_PER_FASCIA}.`
+          });
+        }
+        return;
+      }
+    }
+
     if (!ordini.some(o => o.id === orderData.id)) {
       ordini.push(orderData);
       salvaOrdini(ordini);
     }
 
     io.emit('nuovo_ordine', orderData);
+    broadcastDisponibilitaFasce(ordini);
+    if (typeof callback === 'function') callback({ ok: true });
   });
 
   socket.on('aggiorna_stato', ({ id, stato }) => {
     const ordini = leggiOrdini();
-    const ordine = ordini.find(o => o.id === id);
+    const ordine = ordini.find(o => String(o.id) === String(id));
     if (ordine) {
       ordine.stato = stato;
       salvaOrdini(ordini);
@@ -156,12 +233,14 @@ io.on('connection', (socket) => {
     const ordini = leggiOrdini().filter(o => String(o.id) !== String(id));
     salvaOrdini(ordini);
     io.emit('lista_ordini', ordini);
+    broadcastDisponibilitaFasce(ordini);
   });
 
   socket.on('chiudi_conto_tavolo', (tavolo) => {
     const ordini = leggiOrdini().filter(o => o.table !== tavolo);
     salvaOrdini(ordini);
     io.emit('lista_ordini', ordini);
+    broadcastDisponibilitaFasce(ordini);
   });
 
   // --- GESTIONE MENU DA ADMIN ---
