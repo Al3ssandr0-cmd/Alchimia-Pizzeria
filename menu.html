@@ -339,30 +339,9 @@
       <h2>Il tuo ordine</h2>
       <div id="cartSummary"></div>
 
-      <div class="form-group">
-        <span class="form-label">Tipo di impasto</span>
-        <div class="choice-list">
-          <label class="choice">
-            <input type="radio" name="tipoImpasto" value="Impasto Alchimia (Speciale)" checked>
-            <span class="dot"></span>
-            <span><span class="choice-title">Impasto Alchimia</span><br><span class="choice-desc">Mix di Farina 1 e grano antico macinato a pietra</span></span>
-          </label>
-          <label class="choice">
-            <input type="radio" name="tipoImpasto" value="Impasto Classico">
-            <span class="dot"></span>
-            <span><span class="choice-title">Impasto Classico</span><br><span class="choice-desc">Tradizionale a lievitazione naturale</span></span>
-          </label>
-          <label class="choice">
-            <input type="radio" name="tipoImpasto" value="Impasto Integrale">
-            <span class="dot"></span>
-            <span><span class="choice-title">Impasto Integrale</span><br><span class="choice-desc">Ricco di fibre e leggero</span></span>
-          </label>
-        </div>
-      </div>
-
       <div class="form-group" id="tableGroup">
-        <span class="form-label">Il tuo tavolo <span class="req">*</span></span>
-        <div class="tables" id="tables"></div>
+        <label class="form-label" for="tableNumber">Il tuo tavolo <span class="req">*</span></label>
+        <input class="field" type="text" inputmode="numeric" id="tableNumber" placeholder="Inserisci il numero del tavolo" autocomplete="off">
       </div>
 
       <div class="form-group">
@@ -420,7 +399,6 @@
         ['22', 'Fresca', 'Mozzarella, pomodorini freschi, scaglie di grana, funghi (tutto in uscita)', 7.50]
       ]}
     ];
-    const NUM_TAVOLI = 8;
     const TAG_LABEL = { firma: '★ Firma della casa', hot: '🌶 Piccante', free: 'Senza lattosio' };
 
     const euro = n => n.toFixed(2).replace('.', ',');
@@ -482,15 +460,14 @@
         aggiungiAlCarrello(card.dataset.name, parseFloat(card.dataset.price), b);
       });
 
-      const tables = document.getElementById('tables');
-      for (let i = 1; i <= NUM_TAVOLI; i++) {
-        tables.insertAdjacentHTML('beforeend', `<label class="table-chip"><input type="radio" name="tavolo" value="Tavolo ${i}"><span><span><small>Tavolo</small><br>${i}</span></span></label>`);
-      }
+      const tableInput = document.getElementById('tableNumber');
       const t = new URLSearchParams(location.search).get('tavolo');
-      const pre = t && tables.querySelector(`input[value="Tavolo ${parseInt(t, 10)}"]`);
-      if (pre) {
-        pre.checked = true;
-        document.getElementById('headerNote').innerHTML = `Benvenuti al <b>Tavolo ${parseInt(t, 10)}</b> — ordina direttamente da qui`;
+      if (t) {
+        const numTavolo = String(parseInt(t, 10));
+        if (numTavolo !== 'NaN' && tableInput) {
+          tableInput.value = numTavolo;
+          document.getElementById('headerNote').innerHTML = `Benvenuti al <b>Tavolo ${numTavolo}</b> — ordina direttamente da qui`;
+        }
       }
     })();
 
@@ -618,13 +595,15 @@
         document.getElementById('classiche').scrollIntoView({ behavior: 'smooth' });
         return;
       }
-      const tSel = document.querySelector('input[name="tavolo"]:checked');
-      const table = tSel ? tSel.value : '';
+      const tableInput = document.getElementById('tableNumber');
+      const rawTable = tableInput ? tableInput.value.trim() : '';
+      const table = rawTable ? (/^tavolo\b/i.test(rawTable) ? rawTable : `Tavolo ${rawTable}`) : '';
       if (!table) {
-        toast("Seleziona il numero del tavolo prima di inviare l'ordine!", 'err');
+        toast("Inserisci il numero del tavolo prima di inviare l'ordine!", 'err');
         const g = document.getElementById('tableGroup');
         g.scrollIntoView({ behavior: 'smooth', block: 'center' });
         g.classList.remove('shake'); void g.offsetWidth; g.classList.add('shake');
+        if (tableInput) tableInput.focus();
         return;
       }
       if (!socket) {
@@ -634,8 +613,6 @@
 
       const name = document.getElementById('custName').value.trim() || 'Cliente al Tavolo';
       const notes = document.getElementById('custNotes').value.trim();
-      const impastoSelezionato = document.querySelector('input[name="tipoImpasto"]:checked').value;
-      const noteFinali = `Impasto: ${impastoSelezionato}${notes ? ' - Note: ' + notes : ''}`;
 
       const orderData = {
         id: 'ORD-' + Math.floor(1000 + Math.random() * 9000),
@@ -643,7 +620,7 @@
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         items: carrelloCorrente,
         customer: { name: name, phone: '', time: 'Al Tavolo', address: '' },
-        notes: noteFinali,
+        notes: notes,
         statoPagamento: '🔴 DA PAGARE IN CASSA',
         stato: 'In attesa di conferma'
       };
@@ -653,7 +630,7 @@
 
       carrelloCorrente = [];
       aggiornaVistaCarrello();
-      if (!new URLSearchParams(location.search).get('tavolo')) tSel.checked = false;
+      if (!new URLSearchParams(location.search).get('tavolo') && tableInput) tableInput.value = '';
       document.getElementById('custName').value = '';
       document.getElementById('custNotes').value = '';
       window.scrollTo({ top: 0, behavior: 'smooth' });
