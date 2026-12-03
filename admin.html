@@ -21,16 +21,30 @@
       padding-bottom: 20px; border-bottom: 2px solid var(--line); margin-bottom: 25px;
     }
     h1 { color: var(--orange); font-size: 1.6rem; }
+    .header-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
     .btn-add-top {
       background: linear-gradient(180deg, var(--orange-2), var(--orange)); color: #2a1408;
       border: none; padding: 12px 20px; border-radius: 12px; font-weight: 700; font-size: 1rem;
       cursor: pointer; box-shadow: 0 4px 15px rgba(236, 138, 60, 0.3); display: flex; align-items: center; gap: 8px;
+      width: 100%; justify-content: center;
     }
     .btn-add-top:active { transform: scale(0.97); }
+    .btn-add-cat {
+      background: var(--surface-2); color: var(--orange-2);
+      border: 1px solid var(--orange); padding: 10px 18px; border-radius: 12px; font-weight: 700; font-size: 0.92rem;
+      cursor: pointer; display: flex; align-items: center; gap: 8px;
+      width: 100%; justify-content: center; transition: background 0.2s;
+    }
+    .btn-add-cat:hover { background: rgba(236, 138, 60, 0.14); }
+    .btn-add-cat:active { transform: scale(0.97); }
 
     .cat-title {
       font-size: 1.3rem; color: var(--orange-2); margin: 25px 0 12px;
       padding-bottom: 6px; border-bottom: 1px solid var(--line);
+    }
+    .cat-empty {
+      font-size: 0.88rem; color: var(--muted); background: var(--surface);
+      border: 1px dashed var(--line); border-radius: 12px; padding: 12px 16px; margin-bottom: 12px;
     }
 
     .pizza-row {
@@ -88,6 +102,8 @@
     .btn-save { background: var(--orange); color: #2a1408; }
 
     @media (max-width: 650px) {
+      header { align-items: stretch; }
+      .header-actions { align-items: stretch; }
       .pizza-row { flex-direction: column; align-items: flex-start; }
       .pz-actions { width: 100%; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
     }
@@ -100,7 +116,10 @@
       <h1>⚙️ Gestione Menu - Alchimia</h1>
       <span id="connStatus" style="font-size: 0.85rem; color: var(--basil);">🟢 Sincronizzato in tempo reale</span>
     </div>
-    <button class="btn-add-top" onclick="apriModaleAggiungi()">➕ Aggiungi Prodotto</button>
+    <div class="header-actions">
+      <button class="btn-add-top" onclick="apriModaleAggiungi()">➕ Aggiungi Prodotto</button>
+      <button class="btn-add-cat" onclick="apriModaleAggiungiCategoria()">📁 Aggiungi Categoria</button>
+    </div>
   </header>
 
   <main id="adminMenuContainer">
@@ -146,6 +165,20 @@
     </div>
   </div>
 
+  <div class="modal-overlay" id="modalAggiungiCategoria">
+    <div class="modal-card">
+      <h2>📁 Nuova Categoria</h2>
+      <div class="form-group">
+        <label>Nome Categoria *</label>
+        <input type="text" id="newCatTitle" placeholder="Es. Sfiziosità o Bevande">
+      </div>
+      <div class="modal-btns">
+        <button class="btn-cancel" onclick="chiudiModali()">Annulla</button>
+        <button class="btn-save" onclick="salvaNuovaCategoria()">Crea Categoria</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="modalModificaInfo">
     <div class="modal-card">
       <h2>✏️ Modifica Prodotto</h2>
@@ -178,8 +211,35 @@
     });
     socket.on('menu_aggiornato', (nuovoMenu) => {
       menuData = nuovoMenu;
+      aggiornaSelectCategorie();
       renderAdminMenu();
     });
+
+    function creaIdCategoria(titolo) {
+      const base = String(titolo || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      return base || ('categoria-' + Date.now());
+    }
+
+    function aggiornaSelectCategorie() {
+      const select = document.getElementById('newCat');
+      if (!select || !Array.isArray(menuData) || !menuData.length) return;
+      const valoreAttuale = select.value;
+      select.innerHTML = '';
+      menuData.forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = cat.id;
+        opt.textContent = cat.titolo;
+        select.appendChild(opt);
+      });
+      if (valoreAttuale && Array.from(select.options).some(o => o.value === valoreAttuale)) {
+        select.value = valoreAttuale;
+      }
+    }
 
     function renderAdminMenu() {
       const container = document.getElementById('adminMenuContainer');
@@ -187,10 +247,16 @@
 
       menuData.forEach(cat => {
         let html = `<h2 class="cat-title">${cat.titolo}</h2>`;
-        cat.pizze.forEach(p => {
+        const pizze = Array.isArray(cat.pizze) ? cat.pizze : [];
+
+        if (pizze.length === 0) {
+          html += `<p class="cat-empty">Nessun prodotto in questa categoria. Clicca "➕ Aggiungi Prodotto" per inserirne uno.</p>`;
+        }
+
+        pizze.forEach(p => {
           const isAttiva = p.attiva !== false;
-          const nomeEsc = p.nome.replace(/'/g, "\\'");
-          const descEsc = (p.desc || '').replace(/'/g, "\\'");
+          const nomeEsc = String(p.nome || '').replace(/'/g, "\\'");
+          const descEsc = String(p.desc || '').replace(/'/g, "\\'");
 
           html += `
             <div class="pizza-row ${isAttiva ? '' : 'off'}">
@@ -223,6 +289,7 @@
     }
 
     function apriModaleAggiungi() {
+      aggiornaSelectCategorie();
       document.getElementById('newName').value = '';
       document.getElementById('newDesc').value = '';
       document.getElementById('newPrice').value = '';
@@ -230,8 +297,29 @@
       document.getElementById('modalAggiungi').classList.add('open');
     }
 
+    function apriModaleAggiungiCategoria() {
+      document.getElementById('newCatTitle').value = '';
+      document.getElementById('modalAggiungiCategoria').classList.add('open');
+    }
+
     function chiudiModali() {
       document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open'));
+    }
+
+    function salvaNuovaCategoria() {
+      const titolo = document.getElementById('newCatTitle').value.trim();
+      if (!titolo) {
+        alert('Inserisci il nome della categoria!');
+        return;
+      }
+
+      let id = creaIdCategoria(titolo);
+      if (Array.isArray(menuData) && menuData.some(c => c.id === id)) {
+        id = `${id}-${Date.now().toString().slice(-3)}`;
+      }
+
+      socket.emit('admin_aggiungi_categoria', { id, titolo, pizze: [] });
+      chiudiModali();
     }
 
     function salvaNuovoProdotto() {
