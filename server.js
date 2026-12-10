@@ -29,11 +29,8 @@ app.use((req, res, next) => {
   next();
 });
 
-// Le password si impostano su Render (Environment): PASSWORD_CUCINA e PASSWORD_ADMIN.
-// Finché non ci sono, resta valida la vecchia password della cucina.
-const PASSWORD_CUCINA = process.env.PASSWORD_CUCINA || 'alchimia3';
-const PASSWORD_ADMIN = process.env.PASSWORD_ADMIN || PASSWORD_CUCINA;
-if (!process.env.PASSWORD_CUCINA) console.warn('⚠️ PASSWORD_CUCINA non impostata: uso la password vecchia, che è pubblica.');
+// La password serve solo alla cucina. L'admin si apre senza password.
+const PASSWORD_CUCINA = 'alchimia3';
 
 function passwordGiusta(data, attesa) {
   const a = crypto.createHash('sha256').update(String(data || '')).digest();
@@ -233,15 +230,13 @@ app.get('/api/fasce-asporto', (req, res) => {
 // La cucina, dopo un riavvio del server, rimanda gli ordini che ha salvato sul tablet.
 app.post('/api/sync-backup', (req, res) => {
   const { ordini, menu } = req.body || {};
-  const pw = req.get('x-password');
-  const okCucina = passwordGiusta(pw, PASSWORD_CUCINA), okAdmin = passwordGiusta(pw, PASSWORD_ADMIN);
-  if (!okCucina && !okAdmin) return res.status(401).json({ ok: false });
-  if (Array.isArray(ordini) && okCucina) {
+  if (!passwordGiusta(req.get('x-password'), PASSWORD_CUCINA)) return res.status(401).json({ ok: false });
+  if (Array.isArray(ordini)) {
     salvaOrdini(ordini);
     io.to('cucina').emit('lista_ordini', ordini);
     broadcastDisponibilitaFasce(ordini);
   }
-  if (Array.isArray(menu) && menu.length > 0 && okAdmin) {
+  if (Array.isArray(menu) && menu.length > 0) {
     menuCorrente = menu;
     aggiornaEBroadcastMenu();
   }
@@ -257,8 +252,7 @@ io.on('connection', (socket) => {
 
   socket.on('login_staff', (dati, callback) => {
     const { ruolo, password } = dati || {};
-    const ok = (ruolo === 'cucina' && passwordGiusta(password, PASSWORD_CUCINA)) ||
-               (ruolo === 'admin' && passwordGiusta(password, PASSWORD_ADMIN));
+    const ok = ruolo === 'cucina' && passwordGiusta(password, PASSWORD_CUCINA);
     if (!ok) {
       // un attimo di attesa rende lenti i tentativi a caso
       setTimeout(() => { if (typeof callback === 'function') callback({ ok: false }); }, 800);
@@ -270,7 +264,6 @@ io.on('connection', (socket) => {
     if (typeof callback === 'function') callback({ ok: true });
   });
   const soloCucina = fn => (...args) => { if (socket.data.ruolo === 'cucina') fn(...args); };
-  const soloAdmin = fn => (...args) => { if (socket.data.ruolo === 'admin') fn(...args); };
 
   socket.on('nuovo_ordine', (orderData, callback) => {
     const rispondi = r => { if (typeof callback === 'function') callback(r); };
@@ -350,8 +343,8 @@ io.on('connection', (socket) => {
     broadcastDisponibilitaFasce(ordini);
   }));
 
-  // --- GESTIONE MENU DA ADMIN (solo dopo la password) ---
-  socket.on('admin_aggiungi_categoria', soloAdmin((payload) => {
+  // --- GESTIONE MENU DA ADMIN ---
+  socket.on('admin_aggiungi_categoria', (payload) => {
     const titolo = payload && typeof payload === 'object' ? payload.titolo : payload;
     const titoloPulito = String(titolo || '').trim();
     if (!titoloPulito) return;
@@ -370,9 +363,9 @@ io.on('connection', (socket) => {
       pizze: []
     });
     aggiornaEBroadcastMenu();
-  }));
+  });
 
-  socket.on('admin_aggiungi_pizza', soloAdmin(({ catId, nome, desc, prezzo, tag } = {}) => {
+  socket.on('admin_aggiungi_pizza', ({ catId, nome, desc, prezzo, tag } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     if (!cat || !nome || isNaN(parseFloat(prezzo))) return;
 
@@ -392,27 +385,27 @@ io.on('connection', (socket) => {
       attiva: true
     });
     aggiornaEBroadcastMenu();
-  }));
+  });
 
-  socket.on('admin_toggle_pizza', soloAdmin(({ catId, num } = {}) => {
+  socket.on('admin_toggle_pizza', ({ catId, num } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     const pizza = cat && cat.pizze.find(p => p.num === num);
     if (pizza) {
       pizza.attiva = pizza.attiva === false ? true : false;
       aggiornaEBroadcastMenu();
     }
-  }));
+  });
 
-  socket.on('admin_modifica_prezzo', soloAdmin(({ catId, num, nuovoPrezzo } = {}) => {
+  socket.on('admin_modifica_prezzo', ({ catId, num, nuovoPrezzo } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     const pizza = cat && cat.pizze.find(p => p.num === num);
     if (pizza && !isNaN(nuovoPrezzo)) {
       pizza.prezzo = parseFloat(nuovoPrezzo);
       aggiornaEBroadcastMenu();
     }
-  }));
+  });
 
-  socket.on('admin_modifica_nome', soloAdmin(({ catId, num, nuovoNome, nuovaDesc } = {}) => {
+  socket.on('admin_modifica_nome', ({ catId, num, nuovoNome, nuovaDesc } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     const pizza = cat && cat.pizze.find(p => p.num === num);
     if (pizza) {
@@ -420,15 +413,15 @@ io.on('connection', (socket) => {
       if (nuovaDesc !== undefined) pizza.desc = nuovaDesc;
       aggiornaEBroadcastMenu();
     }
-  }));
+  });
 
-  socket.on('admin_elimina_pizza', soloAdmin(({ catId, num } = {}) => {
+  socket.on('admin_elimina_pizza', ({ catId, num } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     if (cat) {
       cat.pizze = cat.pizze.filter(p => p.num !== num);
       aggiornaEBroadcastMenu();
     }
-  }));
+  });
 
   socket.on('disconnect', () => {
     console.log('❌ Client disconnesso:', socket.id);

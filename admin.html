@@ -107,31 +107,9 @@
       .pizza-row { flex-direction: column; align-items: flex-start; }
       .pz-actions { width: 100%; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
     }
-
-    /* Accesso con password: la controlla il server */
-    body.locked { overflow: hidden; }
-    body.locked > :not(#authOverlay) { filter: blur(6px); pointer-events: none; user-select: none; }
-    #authOverlay { position: fixed; inset: 0; z-index: 9999; background: rgba(31, 19, 15, .96); display: flex; align-items: center; justify-content: center; padding: 20px; }
-    .auth-box { width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--orange); border-radius: 14px; padding: 26px 22px; text-align: center; box-shadow: 0 20px 50px rgba(0, 0, 0, .5); }
-    .auth-box h2 { color: var(--orange); font-size: 1.4rem; margin-bottom: 8px; }
-    .auth-box p { color: var(--muted); font-size: .9rem; margin-bottom: 18px; }
-    .auth-input { width: 100%; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--cream); font-size: 1.05rem; margin-bottom: 12px; text-align: center; }
-    .auth-input:focus { outline: none; border-color: var(--orange); }
-    .auth-btn { width: 100%; background: linear-gradient(180deg, var(--orange-2), var(--orange)); color: #2a1408; border: none; padding: 12px; border-radius: 8px; font-size: 1.05rem; font-weight: 700; cursor: pointer; }
-    .auth-error { color: var(--danger); font-size: .88rem; margin-top: 10px; min-height: 20px; }
   </style>
 </head>
-<body class="locked">
-
-  <div id="authOverlay">
-    <form class="auth-box" id="authForm" onsubmit="verificaPasswordAdmin(event)">
-      <h2>🔐 Accesso Gestione Menu</h2>
-      <p>Inserisci la password per modificare il menu di Pizzeria Alchimia.</p>
-      <input type="password" class="auth-input" id="authPasswordInput" placeholder="Password" autocomplete="current-password" required autofocus>
-      <button type="submit" class="auth-btn">Entra</button>
-      <div class="auth-error" id="authError"></div>
-    </form>
-  </div>
+<body>
 
   <header>
     <div>
@@ -225,42 +203,8 @@
     const socket = io({ transports: ['websocket', 'polling'] });
     let menuData = [];
 
-    // La password la controlla il server: qui resta solo quella digitata, per rientrare da soli dopo un riavvio.
-    const STORAGE_KEY_PW = 'alchimia_admin_pw';
-    let passwordAdmin = sessionStorage.getItem(STORAGE_KEY_PW) || '';
-
-    function accediAdmin(password, fatto) {
-      socket.emit('login_staff', { ruolo: 'admin', password }, risposta => {
-        const ok = !!(risposta && risposta.ok);
-        if (ok) {
-          passwordAdmin = password;
-          sessionStorage.setItem(STORAGE_KEY_PW, password);
-          document.body.classList.remove('locked');
-          document.getElementById('authOverlay').style.display = 'none';
-        } else {
-          passwordAdmin = '';
-          sessionStorage.removeItem(STORAGE_KEY_PW);
-          document.body.classList.add('locked');
-          document.getElementById('authOverlay').style.display = '';
-        }
-        if (fatto) fatto(ok);
-      });
-    }
-
-    function verificaPasswordAdmin(event) {
-      if (event) event.preventDefault();
-      const input = document.getElementById('authPasswordInput');
-      const errorBox = document.getElementById('authError');
-      errorBox.textContent = 'Controllo...';
-      accediAdmin(input.value, ok => {
-        errorBox.textContent = ok ? '' : 'Password errata. Riprova.';
-        if (!ok) { input.value = ''; input.focus(); }
-      });
-    }
-
     socket.on('connect', () => {
       document.getElementById('connStatus').innerText = '🟢 Sincronizzato in tempo reale';
-      if (passwordAdmin) accediAdmin(passwordAdmin);
     });
     socket.on('disconnect', () => {
       document.getElementById('connStatus').innerText = '🔴 Disconnesso';
