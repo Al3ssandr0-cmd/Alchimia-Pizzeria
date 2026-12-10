@@ -193,8 +193,29 @@
   </div>
 
   <script>
-    const PASSWORD_CUCINA = 'alchimia3';
+    // La password la controlla il server: qui resta solo quella digitata, per rientrare da solo dopo un riavvio.
+    const STORAGE_KEY_PW = 'alchimia_cucina_pw';
+    let passwordStaff = sessionStorage.getItem(STORAGE_KEY_PW) || '';
     const STORAGE_KEY_ORDINI = 'alchimia_cucina_ordini_v1';
+
+    // Nomi, note e indirizzi li scrivono i clienti: vanno mostrati come testo, mai come codice.
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    // Due Diavole diventano "2x Diavola" invece di due righe "1x Diavola".
+    // Il numero dell'ordine finisce dentro un onclick: solo lettere, cifre e trattini.
+    const idSicuro = id => String(id).replace(/[^\w-]/g, '');
+
+    function raggruppaPizze(items) {
+      const gruppi = new Map();
+      (Array.isArray(items) ? items : []).forEach(it => {
+        const qty = parseInt(it.qty, 10) || 1, price = Number(it.price) || 0;
+        const chiave = it.name + '|' + price;
+        const g = gruppi.get(chiave) || { name: it.name, price, qty: 0 };
+        g.qty += qty;
+        gruppi.set(chiave, g);
+      });
+      return Array.from(gruppi.values());
+    }
     let audioCtx = null;
 
     function isOrdineAsporto(ord) {
@@ -272,16 +293,35 @@
       if (event) event.preventDefault();
       const input = document.getElementById('authPasswordInput');
       const errorBox = document.getElementById('authError');
-      if (input.value === PASSWORD_CUCINA) {
-        errorBox.textContent = '';
-        getAudioContext();
-        document.body.classList.remove('locked');
-        document.getElementById('authOverlay').style.display = 'none';
-      } else {
-        errorBox.textContent = 'Password errata. Riprova.';
-        input.value = '';
-        input.focus();
-      }
+      getAudioContext();
+      errorBox.textContent = 'Controllo...';
+      accediCucina(input.value, ok => {
+        if (ok) {
+          errorBox.textContent = '';
+        } else {
+          errorBox.textContent = 'Password errata. Riprova.';
+          input.value = '';
+          input.focus();
+        }
+      });
+    }
+
+    function accediCucina(password, fatto) {
+      passwordStaff = password; // serve già qui: la lista ordini arriva prima della risposta
+      socket.emit('login_staff', { ruolo: 'cucina', password }, risposta => {
+        const ok = !!(risposta && risposta.ok);
+        if (ok) {
+          sessionStorage.setItem(STORAGE_KEY_PW, password);
+          document.body.classList.remove('locked');
+          document.getElementById('authOverlay').style.display = 'none';
+        } else {
+          passwordStaff = '';
+          sessionStorage.removeItem(STORAGE_KEY_PW);
+          document.body.classList.add('locked');
+          document.getElementById('authOverlay').style.display = '';
+        }
+        if (fatto) fatto(ok);
+      });
     }
 
     function cambiaModalitaCassa(tipo) {
@@ -322,7 +362,7 @@
     function sincronizzaBackupVersoServer(ordini) {
       fetch(`${SOCKET_URL}/api/sync-backup`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-password': passwordStaff },
         body: JSON.stringify({ ordini })
       }).catch(() => {});
     }
@@ -330,6 +370,7 @@
     socket.on('connect', () => {
       document.getElementById('statusBadge').innerText = '🟢 Connesso al Server';
       console.log('✅ Cucina connessa a Socket.io, ID:', socket.id);
+      if (passwordStaff) accediCucina(passwordStaff);
     });
 
     socket.on('disconnect', () => {
@@ -447,17 +488,21 @@
         const asporto = isOrdineAsporto(ord);
 
         let itemsHtml = '<ul class="order-items">';
-        if (ord.items && Array.isArray(ord.items)) {
-          ord.items.forEach(it => {
-            const qty = parseInt(it.qty, 10) || 1;
-            itemsHtml += `<li><strong>${qty}x</strong> ${it.name} (€${((it.price || 0) * qty).toFixed(2)})</li>`;
-          });
-        }
+        raggruppaPizze(ord.items).forEach(it => {
+          itemsHtml += `<li><strong>${it.qty}x</strong> ${esc(it.name)} (€${(it.price * it.qty).toFixed(2)})</li>`;
+        });
         itemsHtml += '</ul>';
 
-        const titoloCard = asporto
+        const titoloCard = esc(asporto
           ? (ord.cliente ? `📦 Asporto - ${ord.cliente}` : (ord.table || '📦 Asporto'))
-          : `Ordine dal ${ord.table || 'Tavolo ?'}`;
+          : `Ordine dal ${ord.table || 'Tavolo ?'}`);
+        const telefono = ord.customer && ord.customer.phone ? String(ord.customer.phone) : '';
+        const contattoHtml = asporto && telefono
+          ? `<div class="order-notes" style="color:var(--text);">📞 <a href="tel:${esc(telefono.replace(/[^\d+]/g, ''))}" style="color:inherit;">${esc(telefono)}</a></div>`
+          : '';
+        const pagamentoHtml = ord.statoPagamento
+          ? `<div style="font-size:0.85rem; color:var(--text-muted); margin-bottom:8px;">${esc(ord.statoPagamento)}</div>`
+          : '';
 
         let asportoControlsHtml = '';
         if (asporto) {
@@ -466,13 +511,13 @@
           const pillClass = isRitiro
             ? 'order-status-pill attesa-ritiro'
             : (isPrep ? 'order-status-pill in-prep' : 'order-status-pill');
-          const pillLabel = ord.stato || 'Nuovo ordine';
+          const pillLabel = esc(ord.stato || 'Nuovo ordine');
 
           asportoControlsHtml = `
             <div class="${pillClass}">Stato: ${pillLabel}</div>
             <div class="asporto-status-bar">
-              <button type="button" class="btn-stato-asporto ${isPrep ? 'active-prep' : ''}" onclick="impostaStatoAsporto('${ord.id}', 'In preparazione')">🍳 In preparazione</button>
-              <button type="button" class="btn-stato-asporto ${isRitiro ? 'active-ritiro' : ''}" onclick="impostaStatoAsporto('${ord.id}', 'In attesa del ritiro')">🛍️ In attesa del ritiro</button>
+              <button type="button" class="btn-stato-asporto ${isPrep ? 'active-prep' : ''}" onclick="impostaStatoAsporto('${idSicuro(ord.id)}', 'In preparazione')">🍳 In preparazione</button>
+              <button type="button" class="btn-stato-asporto ${isRitiro ? 'active-ritiro' : ''}" onclick="impostaStatoAsporto('${idSicuro(ord.id)}', 'In attesa del ritiro')">🛍️ In attesa del ritiro</button>
             </div>
           `;
         }
@@ -482,12 +527,14 @@
         orderCard.innerHTML = `
           <div class="order-header">
             <span>${titoloCard}</span>
-            <span style="font-size:0.85rem; color:var(--accent);">${ord.slot || ord.time || ''}</span>
+            <span style="font-size:0.85rem; color:var(--accent);">${esc(ord.slot || ord.time || '')}</span>
           </div>
           ${itemsHtml}
-          ${ord.notes ? `<div class="order-notes">📝 ${ord.notes}</div>` : ''}
+          ${contattoHtml}
+          ${ord.notes ? `<div class="order-notes">📝 ${esc(ord.notes)}</div>` : ''}
+          ${pagamentoHtml}
           ${asportoControlsHtml}
-          <button class="btn-evadi" onclick="rimuoviOrdine('${ord.id}')">✔️ Completa / Rimuovi</button>
+          <button class="btn-evadi" onclick="rimuoviOrdine('${idSicuro(ord.id)}')">✔️ Completa / Rimuovi</button>
         `;
 
         if (asporto) {
@@ -515,27 +562,22 @@
       const ordiniTavolo = tuttiGliOrdini.filter(o => !isOrdineAsporto(o) && o.table === tavoloSelezionato);
 
       if (ordiniTavolo.length === 0) {
-        summaryBox.innerHTML = `<p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Nessun ordine attivo per <strong>${tavoloSelezionato}</strong>.</p>`;
+        summaryBox.innerHTML = `<p style="color: var(--text-muted); text-align: center; margin-top: 40px;">Nessun ordine attivo per <strong>${esc(tavoloSelezionato)}</strong>.</p>`;
         return;
       }
 
       let totaleConto = 0;
-      let html = `<h3 style="color:var(--table-color); margin-bottom:10px;">${tavoloSelezionato} (Sala)</h3>`;
+      let html = `<h3 style="color:var(--table-color); margin-bottom:10px;">${esc(tavoloSelezionato)} (Sala)</h3>`;
 
-      ordiniTavolo.forEach(ord => {
-        if (ord.items && Array.isArray(ord.items)) {
-          ord.items.forEach(it => {
-            const qty = parseInt(it.qty, 10) || 1;
-            const sub = (it.price || 0) * qty;
-            totaleConto += sub;
-            html += `
-              <div class="conto-item">
-                <span>${qty}x ${it.name}</span>
-                <span>€ ${sub.toFixed(2)}</span>
-              </div>
-            `;
-          });
-        }
+      raggruppaPizze(ordiniTavolo.flatMap(ord => Array.isArray(ord.items) ? ord.items : [])).forEach(it => {
+        const sub = it.price * it.qty;
+        totaleConto += sub;
+        html += `
+          <div class="conto-item">
+            <span>${it.qty}x ${esc(it.name)}</span>
+            <span>€ ${sub.toFixed(2)}</span>
+          </div>
+        `;
       });
 
       html += `<div class="conto-totale">Totale Tavolo: € ${totaleConto.toFixed(2)}</div>`;
@@ -561,21 +603,18 @@
       const intestazione = ord.cliente
         ? `${ord.cliente} (${ord.slot || ord.time || 'Asporto'})`
         : (ord.table || 'Asporto');
-      let html = `<h3 style="color:var(--accent); margin-bottom:10px;">${intestazione}</h3>`;
+      let html = `<h3 style="color:var(--accent); margin-bottom:10px;">${esc(intestazione)}</h3>`;
 
-      if (ord.items && Array.isArray(ord.items)) {
-        ord.items.forEach(it => {
-          const qty = parseInt(it.qty, 10) || 1;
-          const sub = (it.price || 0) * qty;
-          totaleConto += sub;
-          html += `
-            <div class="conto-item">
-              <span>${qty}x ${it.name}</span>
-              <span>€ ${sub.toFixed(2)}</span>
-            </div>
-          `;
-        });
-      }
+      raggruppaPizze(ord.items).forEach(it => {
+        const sub = it.price * it.qty;
+        totaleConto += sub;
+        html += `
+          <div class="conto-item">
+            <span>${it.qty}x ${esc(it.name)}</span>
+            <span>€ ${sub.toFixed(2)}</span>
+          </div>
+        `;
+      });
 
       html += `<div class="conto-totale" style="color:var(--accent); border-top-color:var(--accent);">Totale Asporto: € ${totaleConto.toFixed(2)}</div>`;
       summaryBox.innerHTML = html;

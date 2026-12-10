@@ -8,8 +8,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Fraunces:ital,opsz,wght@1,9..144,500;1,9..144,600&display=swap" rel="stylesheet">
-  <!-- Stripe Script ufficiale -->
-  <script src="https://js.stripe.com/v3/"></script>
   <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
@@ -231,9 +229,6 @@
     #groupIndirizzo { overflow: hidden; transition: max-height .4s ease, opacity .3s; max-height: 0; opacity: 0; }
     #groupIndirizzo.open { max-height: 320px; opacity: 1; }
 
-    #groupStripePayment { overflow: hidden; max-height: 0; opacity: 0; transition: max-height .4s ease, opacity .3s ease; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 0 16px; margin-top: 0; }
-    #groupStripePayment.open { max-height: 300px; opacity: 1; padding: 16px; margin-top: 22px; border-color: var(--orange); }
-    #card-element { padding: 12px; background: var(--surface); border-radius: 8px; border: 1px solid var(--line-strong); }
     #card-errors { color: var(--danger); font-size: 0.85rem; margin-top: 8px; }
 
     .field.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(255, 123, 107, .2); }
@@ -350,14 +345,6 @@
         </div>
       </div>
 
-      <div id="groupStripePayment">
-        <div class="form-group" style="margin-top:0;">
-          <label class="form-label">Pagamento carta <span class="req">*</span></label>
-          <div id="card-element"></div>
-          <div id="card-errors" role="alert"></div>
-        </div>
-      </div>
-
       <div class="form-group" id="timeGroup">
         <label class="form-label" for="custTime"><span id="timeLabel">Orario di ritiro</span> <span class="req">*</span></label>
         <div class="time-chips" id="timeChips"></div>
@@ -424,7 +411,7 @@
     const euro = n => n.toFixed(2).replace('.', ',');
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-    (function buildMenu() {
+    function buildMenu() {
       const main = document.getElementById('menu'), nav = document.getElementById('catNav');
       if (!main || !nav) return;
       nav.innerHTML = '';
@@ -449,7 +436,8 @@
         });
         main.insertAdjacentHTML('beforeend', html + '</section>');
       });
-    })();
+    }
+    buildMenu();
 
     document.addEventListener('click', e => {
       const b = e.target.closest('#menu .add');
@@ -462,17 +450,6 @@
       aggiungiAlCarrello(nome, prezzo, b);
     });
 
-    const stripe = Stripe('pk_test_12345');
-    let elements, cardElement;
-
-    function initStripeElements() {
-      if (!cardElement) {
-        elements = stripe.elements();
-        cardElement = elements.create('card');
-        cardElement.mount('#card-element');
-      }
-    }
-
     let fasceDisponibilita = FASCE_DEFAULT.map(fascia => ({
       fascia,
       occupate: 0,
@@ -484,12 +461,9 @@
     function gestisciCampoIndirizzo() {
       const domicilio = document.querySelector('input[name="tipoServizio"]:checked').value === 'Domicilio';
       const box = document.getElementById('groupIndirizzo');
-      const stripeBox = document.getElementById('groupStripePayment');
       box.classList.toggle('open', domicilio);
-      stripeBox.classList.toggle('open', domicilio);
       document.getElementById('timeLabel').textContent = domicilio ? 'Orario di consegna' : 'Orario di ritiro';
-      document.getElementById('payNote').textContent = domicilio ? 'Pagamento anticipato con carta.' : 'Paghi al ritiro.';
-      if (domicilio) initStripeElements();
+      document.getElementById('payNote').textContent = domicilio ? 'Paghi alla consegna.' : 'Paghi al ritiro.';
       preparaOrari();
     }
     document.querySelectorAll('input[name="tipoServizio"]').forEach(r => r.addEventListener('change', gestisciCampoIndirizzo));
@@ -500,7 +474,16 @@
       const corrente = input.value;
       wrap.innerHTML = '';
 
-      fasceDisponibilita.forEach(f => {
+      const adesso = new Date(), minutiAdesso = adesso.getHours() * 60 + adesso.getMinutes();
+      const fascePrenotabili = fasceDisponibilita.filter(f => {
+        const [h, m] = String(f.fascia).split(':').map(Number);
+        return !f.passata && h * 60 + m >= minutiAdesso + 15;
+      });
+      if (!fascePrenotabili.length) {
+        wrap.innerHTML = '<div class="slot-status full">Per oggi non ci sono più orari disponibili.</div>';
+      }
+
+      fascePrenotabili.forEach(f => {
         const piena = !f.disponibile || f.residue <= 0;
         const on = corrente === f.fascia && !piena;
         const label = piena ? `${f.fascia} (20/20)` : `${f.fascia} (${f.residue} disp.)`;
@@ -510,6 +493,7 @@
         );
       });
 
+      if (!fascePrenotabili.some(f => f.fascia === input.value)) input.value = '';
       const attiva = document.querySelector('.time-chip.on');
       if (!attiva) {
         const primaLibera = document.querySelector('.time-chip:not(:disabled)');
@@ -571,6 +555,7 @@
     });
 
     preparaOrari();
+    setInterval(preparaOrari, 60000); // le fasce che passano spariscono anche a pagina aperta
 
     // ==========================================
     // CONNESSIONE SOCKET.IO ASSOLUTA E FORZATA
@@ -585,6 +570,18 @@
         socket = io(SOCKET_URL, { transports: ['websocket', 'polling'] });
         socket.on('connect', () => console.log('✅ Connesso a Socket.io, ID:', socket.id));
         socket.on('connect_error', (err) => console.error('❌ Errore Socket.io:', err));
+        socket.on('menu_aggiornato', (serverMenu) => {
+          if (!Array.isArray(serverMenu)) return;
+          MENU.length = 0;
+          serverMenu.forEach(cat => {
+            const pizzeAttive = (cat.pizze || [])
+              .filter(p => p.attiva !== false)
+              .map(p => [p.num, p.nome, p.desc, Number(p.prezzo), p.tag || undefined]);
+            MENU.push({ id: cat.id, titolo: cat.titolo, pizze: pizzeAttive });
+          });
+          buildMenu();
+          aggiornaVistaCarrello();
+        });
         socket.on('disponibilita_fasce_asporto', (fasce) => {
           if (Array.isArray(fasce) && fasce.length) {
             fasceDisponibilita = fasce;
@@ -719,13 +716,20 @@
           citofono: servizio === 'Domicilio' ? citofono : ''
         },
         notes: `${dettagliDomicilio}${notes ? ' - Note: ' + notes : ''}`,
-        statoPagamento: servizio === 'Domicilio' ? '💳 PAGATO CON CARTA' : '🔴 DA PAGARE',
-        stato: 'In attesa di conferma'
+        servizio: servizio
       };
 
-      socket.emit('nuovo_ordine', orderData, (risposta) => {
-        if (risposta && risposta.ok === false) {
-          toast(risposta.motivo || 'Fascia oraria al completo!', 'err');
+      const btnInvia = document.getElementById('btnInviaOrdine');
+      btnInvia.disabled = true;
+      socket.timeout(10000).emit('nuovo_ordine', orderData, (err, risposta) => {
+        btnInvia.disabled = false;
+        if (err) {
+          toast('La pizzeria non risponde. Controlla la connessione e riprova, o chiamaci.', 'err');
+          return;
+        }
+        if (!risposta || risposta.ok === false) {
+          toast((risposta && risposta.motivo) || 'Ordine non accettato, riprova.', 'err');
+          preparaOrari();
           return;
         }
         toast('✅ Ordine inviato con successo in cucina!', 'ok');

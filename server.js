@@ -3,6 +3,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
@@ -15,7 +16,30 @@ const io = new Server(server, {
 });
 
 app.use(express.json({ limit: '2mb' }));
-app.use(express.static(__dirname));
+
+// Sono pubblici solo questi file: ordini.json (con nomi, telefoni e indirizzi dei clienti),
+// menu.json, server.js e package.json restano privati. Un file nuovo da mostrare va aggiunto qui.
+const FILE_PUBBLICI = new Set(['/menu.html', '/asporto.html', '/cucina.html', '/admin.html', '/pizza3d.js']);
+const fileStatici = express.static(__dirname, { dotfiles: 'ignore', index: false });
+app.use((req, res, next) => {
+  let percorso;
+  try { percorso = decodeURIComponent(req.path); } catch (e) { return next(); }
+  const pubblico = FILE_PUBBLICI.has(percorso) || /^\/foto\/[\w-]+\.(jpe?g|png|webp)$/i.test(percorso);
+  if ((req.method === 'GET' || req.method === 'HEAD') && pubblico) return fileStatici(req, res, next);
+  next();
+});
+
+// Le password si impostano su Render (Environment): PASSWORD_CUCINA e PASSWORD_ADMIN.
+// Finché non ci sono, resta valida la vecchia password della cucina.
+const PASSWORD_CUCINA = process.env.PASSWORD_CUCINA || 'alchimia3';
+const PASSWORD_ADMIN = process.env.PASSWORD_ADMIN || PASSWORD_CUCINA;
+if (!process.env.PASSWORD_CUCINA) console.warn('⚠️ PASSWORD_CUCINA non impostata: uso la password vecchia, che è pubblica.');
+
+function passwordGiusta(data, attesa) {
+  const a = crypto.createHash('sha256').update(String(data || '')).digest();
+  const b = crypto.createHash('sha256').update(String(attesa)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 const ORDINI_FILE = path.join(__dirname, 'ordini.json');
 const MENU_FILE = path.join(__dirname, 'menu.json');
@@ -144,17 +168,55 @@ function calcolaDisponibilitaFasce(ordini) {
     }
   });
 
+  const adesso = minutiOraItalia();
   return FASCE_ORARIE_ASPORTO.map(fascia => {
     const occupate = conteggioPerFascia[fascia] || 0;
     const residue = Math.max(0, MAX_PIZZE_PER_FASCIA - occupate);
+    const passata = fasciaPassata(fascia, adesso);
     return {
       fascia,
       occupate,
       residue,
       massimo: MAX_PIZZE_PER_FASCIA,
-      disponibile: residue > 0
+      passata,
+      disponibile: residue > 0 && !passata
     };
   });
+}
+
+// Il server di Render usa l'ora di Londra: l'orario delle fasce va letto con l'ora italiana.
+const MINUTI_PREAVVISO_ASPORTO = 15;
+function minutiOraItalia() {
+  const parti = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+  const h = parseInt(parti.find(p => p.type === 'hour').value, 10) % 24;
+  const m = parseInt(parti.find(p => p.type === 'minute').value, 10);
+  return h * 60 + m;
+}
+function fasciaPassata(fascia, adesso) {
+  const [h, m] = fascia.split(':').map(Number);
+  return h * 60 + m < adesso + MINUTI_PREAVVISO_ASPORTO;
+}
+
+// Prezzi e nomi li decide il menu del server, non il telefono del cliente.
+function controllaPizze(items) {
+  if (!Array.isArray(items) || items.length === 0) return { errore: 'Seleziona almeno una pizza.' };
+  if (items.length > 60) return { errore: 'Troppe pizze in un solo ordine: chiama la pizzeria.' };
+  const pizze = [];
+  menuCorrente.forEach(c => (c.pizze || []).forEach(p => pizze.push(p)));
+  const puliti = [];
+  for (const it of items) {
+    const num = String((it && it.name) || '').split(' - ')[0].trim();
+    const pizza = pizze.find(p => p.num === num);
+    if (!pizza) return { errore: 'Una pizza nel carrello non è più nel menu: ricarica la pagina.' };
+    if (pizza.attiva === false) return { errore: `La pizza "${pizza.nome}" non è disponibile in questo momento.` };
+    const qty = Math.min(20, Math.max(1, parseInt(it.qty, 10) || 1));
+    puliti.push({ name: `${pizza.num} - ${pizza.nome}`, price: Number(pizza.prezzo), qty, selectedExtras: [] });
+  }
+  return { items: puliti };
+}
+
+function testo(v, max) {
+  return String(v == null ? '' : v).slice(0, max);
 }
 
 function broadcastDisponibilitaFasce(ordini) {
@@ -168,14 +230,18 @@ app.get('/api/fasce-asporto', (req, res) => {
   });
 });
 
+// La cucina, dopo un riavvio del server, rimanda gli ordini che ha salvato sul tablet.
 app.post('/api/sync-backup', (req, res) => {
   const { ordini, menu } = req.body || {};
-  if (Array.isArray(ordini)) {
+  const pw = req.get('x-password');
+  const okCucina = passwordGiusta(pw, PASSWORD_CUCINA), okAdmin = passwordGiusta(pw, PASSWORD_ADMIN);
+  if (!okCucina && !okAdmin) return res.status(401).json({ ok: false });
+  if (Array.isArray(ordini) && okCucina) {
     salvaOrdini(ordini);
-    io.emit('lista_ordini', ordini);
+    io.to('cucina').emit('lista_ordini', ordini);
     broadcastDisponibilitaFasce(ordini);
   }
-  if (Array.isArray(menu) && menu.length > 0) {
+  if (Array.isArray(menu) && menu.length > 0 && okAdmin) {
     menuCorrente = menu;
     aggiornaEBroadcastMenu();
   }
@@ -185,76 +251,107 @@ app.post('/api/sync-backup', (req, res) => {
 io.on('connection', (socket) => {
   console.log('⚡ Client connesso:', socket.id);
 
-  const ordiniAttuali = leggiOrdini();
-  socket.emit('lista_ordini', ordiniAttuali);
-  socket.emit('disponibilita_fasce_asporto', calcolaDisponibilitaFasce(ordiniAttuali));
+  // A tutti solo il menu e i posti liberi: gli ordini (con i dati dei clienti) solo alla cucina.
+  socket.emit('disponibilita_fasce_asporto', calcolaDisponibilitaFasce(leggiOrdini()));
   socket.emit('menu_aggiornato', menuCorrente);
 
-  socket.on('nuovo_ordine', (orderData, callback) => {
-    if (!orderData || typeof orderData !== 'object') return;
-    const ordini = leggiOrdini();
-    const isAsporto = orderData && (orderData.tipo === 'asporto' || (orderData.table && orderData.table.toLowerCase().includes('asporto')));
-
-    if (isAsporto) {
-      const fascia = orderData.slot || orderData.time;
-      const pizzeNuovoOrdine = contaPizzeOrdine(orderData);
-      const fasceInfo = calcolaDisponibilitaFasce(ordini);
-      const infoFascia = fasceInfo.find(f => f.fascia === fascia);
-
-      if (!infoFascia) {
-        if (typeof callback === 'function') callback({ ok: false, motivo: 'Fascia oraria non valida.' });
-        return;
-      }
-      if (pizzeNuovoOrdine <= 0) {
-        if (typeof callback === 'function') callback({ ok: false, motivo: 'Seleziona almeno una pizza.' });
-        return;
-      }
-      if (infoFascia.occupate + pizzeNuovoOrdine > MAX_PIZZE_PER_FASCIA) {
-        if (typeof callback === 'function') {
-          callback({
-            ok: false,
-            motivo: `Per le ${fascia} restano solo ${infoFascia.residue} pizze disponibili su ${MAX_PIZZE_PER_FASCIA}.`
-          });
-        }
-        return;
-      }
+  socket.on('login_staff', (dati, callback) => {
+    const { ruolo, password } = dati || {};
+    const ok = (ruolo === 'cucina' && passwordGiusta(password, PASSWORD_CUCINA)) ||
+               (ruolo === 'admin' && passwordGiusta(password, PASSWORD_ADMIN));
+    if (!ok) {
+      // un attimo di attesa rende lenti i tentativi a caso
+      setTimeout(() => { if (typeof callback === 'function') callback({ ok: false }); }, 800);
+      return;
     }
-
-    orderData.id = creaIdOrdine(ordini);
-    ordini.push(orderData);
-    salvaOrdini(ordini);
-
-    io.emit('nuovo_ordine', orderData);
-    broadcastDisponibilitaFasce(ordini);
+    socket.data.ruolo = ruolo;
+    socket.join(ruolo);
+    if (ruolo === 'cucina') socket.emit('lista_ordini', leggiOrdini());
     if (typeof callback === 'function') callback({ ok: true });
   });
+  const soloCucina = fn => (...args) => { if (socket.data.ruolo === 'cucina') fn(...args); };
+  const soloAdmin = fn => (...args) => { if (socket.data.ruolo === 'admin') fn(...args); };
 
-  socket.on('aggiorna_stato', ({ id, stato }) => {
+  socket.on('nuovo_ordine', (orderData, callback) => {
+    const rispondi = r => { if (typeof callback === 'function') callback(r); };
+    if (!orderData || typeof orderData !== 'object') return rispondi({ ok: false, motivo: 'Ordine non valido.' });
+    const ordini = leggiOrdini();
+    const isAsporto = orderData.tipo === 'asporto' || String(orderData.table || '').toLowerCase().includes('asporto') || String(orderData.table || '').toLowerCase().includes('domicilio');
+
+    const controllo = controllaPizze(orderData.items);
+    if (controllo.errore) return rispondi({ ok: false, motivo: controllo.errore });
+
+    const ordine = {
+      id: creaIdOrdine(ordini),
+      table: testo(orderData.table, 80).trim(),
+      time: testo(orderData.time, 10),
+      items: controllo.items,
+      customer: {
+        name: testo(orderData.customer && orderData.customer.name, 60),
+        phone: testo(orderData.customer && orderData.customer.phone, 30),
+        time: testo(orderData.customer && orderData.customer.time, 20),
+        address: testo(orderData.customer && orderData.customer.address, 150),
+        civico: testo(orderData.customer && orderData.customer.civico, 20),
+        citofono: testo(orderData.customer && orderData.customer.citofono, 60)
+      },
+      notes: testo(orderData.notes, 500),
+      stato: 'In attesa di conferma'
+    };
+    if (!ordine.table) return rispondi({ ok: false, motivo: 'Manca il numero del tavolo.' });
+
+    if (isAsporto) {
+      const fascia = String(orderData.slot || orderData.time || '');
+      const infoFascia = calcolaDisponibilitaFasce(ordini).find(f => f.fascia === fascia);
+      const pizzeNuovoOrdine = contaPizzeOrdine(ordine);
+
+      if (!infoFascia) return rispondi({ ok: false, motivo: 'Fascia oraria non valida.' });
+      if (infoFascia.passata) return rispondi({ ok: false, motivo: `Le ${fascia} non sono più prenotabili: scegli un orario più tardi.` });
+      if (infoFascia.occupate + pizzeNuovoOrdine > MAX_PIZZE_PER_FASCIA) {
+        return rispondi({ ok: false, motivo: `Per le ${fascia} restano solo ${infoFascia.residue} pizze disponibili su ${MAX_PIZZE_PER_FASCIA}.` });
+      }
+      const domicilio = String(orderData.servizio || orderData.table).toLowerCase().startsWith('domicilio');
+      ordine.tipo = 'asporto';
+      ordine.slot = fascia;
+      ordine.time = fascia;
+      ordine.statoPagamento = domicilio ? '💶 DA PAGARE ALLA CONSEGNA' : '💶 DA PAGARE AL RITIRO';
+    } else {
+      ordine.statoPagamento = '💶 DA PAGARE IN CASSA';
+    }
+
+    ordini.push(ordine);
+    salvaOrdini(ordini);
+
+    io.to('cucina').emit('nuovo_ordine', ordine);
+    broadcastDisponibilitaFasce(ordini);
+    rispondi({ ok: true, id: ordine.id });
+  });
+
+  socket.on('aggiorna_stato', soloCucina(({ id, stato } = {}) => {
     const ordini = leggiOrdini();
     const ordine = ordini.find(o => String(o.id) === String(id));
     if (ordine) {
-      ordine.stato = stato;
+      ordine.stato = testo(stato, 40);
       salvaOrdini(ordini);
-      io.emit('aggiorna_stato', { id, stato });
+      io.to('cucina').emit('aggiorna_stato', { id, stato: ordine.stato });
     }
-  });
+  }));
 
-  socket.on('elimina_ordine', (id) => {
+  socket.on('elimina_ordine', soloCucina((id) => {
     const ordini = leggiOrdini().filter(o => String(o.id) !== String(id));
     salvaOrdini(ordini);
-    io.emit('lista_ordini', ordini);
+    io.to('cucina').emit('lista_ordini', ordini);
     broadcastDisponibilitaFasce(ordini);
-  });
+  }));
 
-  socket.on('chiudi_conto_tavolo', (tavolo) => {
+  socket.on('chiudi_conto_tavolo', soloCucina((tavolo) => {
     const ordini = leggiOrdini().filter(o => o.table !== tavolo);
     salvaOrdini(ordini);
-    io.emit('lista_ordini', ordini);
+    io.to('cucina').emit('lista_ordini', ordini);
     broadcastDisponibilitaFasce(ordini);
-  });
+  }));
 
-  // --- GESTIONE MENU DA ADMIN ---
-  socket.on('admin_aggiungi_categoria', (payload) => {
+  // --- GESTIONE MENU DA ADMIN (solo dopo la password) ---
+  socket.on('admin_aggiungi_categoria', soloAdmin((payload) => {
     const titolo = payload && typeof payload === 'object' ? payload.titolo : payload;
     const titoloPulito = String(titolo || '').trim();
     if (!titoloPulito) return;
@@ -273,11 +370,11 @@ io.on('connection', (socket) => {
       pizze: []
     });
     aggiornaEBroadcastMenu();
-  });
+  }));
 
-  socket.on('admin_aggiungi_pizza', ({ catId, nome, desc, prezzo, tag }) => {
+  socket.on('admin_aggiungi_pizza', soloAdmin(({ catId, nome, desc, prezzo, tag } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
-    if (!cat) return;
+    if (!cat || !nome || isNaN(parseFloat(prezzo))) return;
 
     let maxNum = 0;
     menuCorrente.forEach(c => c.pizze.forEach(p => {
@@ -295,27 +392,27 @@ io.on('connection', (socket) => {
       attiva: true
     });
     aggiornaEBroadcastMenu();
-  });
+  }));
 
-  socket.on('admin_toggle_pizza', ({ catId, num }) => {
+  socket.on('admin_toggle_pizza', soloAdmin(({ catId, num } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     const pizza = cat && cat.pizze.find(p => p.num === num);
     if (pizza) {
       pizza.attiva = pizza.attiva === false ? true : false;
       aggiornaEBroadcastMenu();
     }
-  });
+  }));
 
-  socket.on('admin_modifica_prezzo', ({ catId, num, nuovoPrezzo }) => {
+  socket.on('admin_modifica_prezzo', soloAdmin(({ catId, num, nuovoPrezzo } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     const pizza = cat && cat.pizze.find(p => p.num === num);
     if (pizza && !isNaN(nuovoPrezzo)) {
       pizza.prezzo = parseFloat(nuovoPrezzo);
       aggiornaEBroadcastMenu();
     }
-  });
+  }));
 
-  socket.on('admin_modifica_nome', ({ catId, num, nuovoNome, nuovaDesc }) => {
+  socket.on('admin_modifica_nome', soloAdmin(({ catId, num, nuovoNome, nuovaDesc } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     const pizza = cat && cat.pizze.find(p => p.num === num);
     if (pizza) {
@@ -323,15 +420,15 @@ io.on('connection', (socket) => {
       if (nuovaDesc !== undefined) pizza.desc = nuovaDesc;
       aggiornaEBroadcastMenu();
     }
-  });
+  }));
 
-  socket.on('admin_elimina_pizza', ({ catId, num }) => {
+  socket.on('admin_elimina_pizza', soloAdmin(({ catId, num } = {}) => {
     const cat = menuCorrente.find(c => c.id === catId);
     if (cat) {
       cat.pizze = cat.pizze.filter(p => p.num !== num);
       aggiornaEBroadcastMenu();
     }
-  });
+  }));
 
   socket.on('disconnect', () => {
     console.log('❌ Client disconnesso:', socket.id);
