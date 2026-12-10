@@ -236,6 +236,8 @@
     .field { width: 100%; padding: 13px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); color: var(--cream); font: inherit; font-size: 1rem; resize: vertical; transition: border-color .2s, box-shadow .2s; }
     .field::placeholder { color: #7f6a5d; }
     .field:focus { outline: none; border-color: var(--orange); box-shadow: 0 0 0 3px rgba(236, 138, 60, .2); }
+    .field[readonly] { cursor: default; font-weight: 700; }
+    .field[readonly]:focus { border-color: var(--line); box-shadow: none; }
 
     .btn-invia {
       width: 100%; margin-top: 24px; padding: 17px; border-radius: 16px; font-size: 1.05rem; font-weight: 700; letter-spacing: .04em;
@@ -342,7 +344,7 @@
 
       <div class="form-group" id="tableGroup">
         <label class="form-label" for="tableNumber">Il tuo tavolo <span class="req">*</span></label>
-        <input class="field" type="text" inputmode="numeric" id="tableNumber" placeholder="Inserisci il numero del tavolo" autocomplete="off">
+        <input class="field" type="text" id="tableNumber" placeholder="Scansiona il QR code sul tavolo" autocomplete="off" readonly tabindex="-1">
       </div>
 
       <div class="form-group">
@@ -462,15 +464,20 @@
       });
 
       const tableInput = document.getElementById('tableNumber');
-      const t = new URLSearchParams(location.search).get('tavolo');
-      if (t) {
-        const numTavolo = String(parseInt(t, 10));
-        if (numTavolo !== 'NaN' && tableInput) {
-          tableInput.value = numTavolo;
-          document.getElementById('headerNote').innerHTML = `Benvenuti al <b>Tavolo ${numTavolo}</b> — ordina direttamente da qui`;
-        }
+      const numTavolo = tavoloDalQr();
+      if (numTavolo && tableInput) {
+        tableInput.value = `Tavolo ${numTavolo}`;
+        document.getElementById('headerNote').innerHTML = `Benvenuti al <b>Tavolo ${numTavolo}</b> — ordina direttamente da qui`;
+      } else {
+        document.getElementById('headerNote').textContent = 'Per ordinare scansiona il QR code sul tuo tavolo';
       }
     })();
+
+    // Il tavolo lo decide il QR code (menu.html?tavolo=N): il cliente non lo può scrivere né cambiare.
+    function tavoloDalQr() {
+      const n = parseInt(new URLSearchParams(location.search).get('tavolo'), 10);
+      return n >= 1 && n <= 99 ? n : null;
+    }
 
     // ==========================================
     // CONNESSIONE SOCKET.IO ASSOLUTA E FORZATA
@@ -619,14 +626,13 @@
         return;
       }
       const tableInput = document.getElementById('tableNumber');
-      const rawTable = tableInput ? tableInput.value.trim() : '';
-      const table = rawTable ? (/^tavolo\b/i.test(rawTable) ? rawTable : `Tavolo ${rawTable}`) : '';
+      const numTavolo = tavoloDalQr();
+      const table = numTavolo ? `Tavolo ${numTavolo}` : '';
       if (!table) {
-        toast("Inserisci il numero del tavolo prima di inviare l'ordine!", 'err');
+        toast('Per ordinare scansiona il QR code sul tuo tavolo.', 'err');
         const g = document.getElementById('tableGroup');
         g.scrollIntoView({ behavior: 'smooth', block: 'center' });
         g.classList.remove('shake'); void g.offsetWidth; g.classList.add('shake');
-        if (tableInput) tableInput.focus();
         return;
       }
       if (!socket) {
