@@ -117,6 +117,16 @@ function aggiornaEBroadcastMenu() {
   io.emit('menu_aggiornato', menuCorrente);
 }
 
+// Il numero dell'ordine lo decide il server: quello scelto a caso dal telefono
+// (4 cifre) poteva ripetersi, e la cucina scartava l'ordine come doppione.
+function creaIdOrdine(ordini) {
+  let id;
+  do {
+    id = 'ORD-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+  } while (ordini.some(o => String(o.id) === id));
+  return id;
+}
+
 function contaPizzeOrdine(ordine) {
   if (!ordine || !Array.isArray(ordine.items)) return 0;
   return ordine.items.reduce((acc, it) => acc + (parseInt(it.qty, 10) || 1), 0);
@@ -181,6 +191,7 @@ io.on('connection', (socket) => {
   socket.emit('menu_aggiornato', menuCorrente);
 
   socket.on('nuovo_ordine', (orderData, callback) => {
+    if (!orderData || typeof orderData !== 'object') return;
     const ordini = leggiOrdini();
     const isAsporto = orderData && (orderData.tipo === 'asporto' || (orderData.table && orderData.table.toLowerCase().includes('asporto')));
 
@@ -209,10 +220,9 @@ io.on('connection', (socket) => {
       }
     }
 
-    if (!ordini.some(o => o.id === orderData.id)) {
-      ordini.push(orderData);
-      salvaOrdini(ordini);
-    }
+    orderData.id = creaIdOrdine(ordini);
+    ordini.push(orderData);
+    salvaOrdini(ordini);
 
     io.emit('nuovo_ordine', orderData);
     broadcastDisponibilitaFasce(ordini);
